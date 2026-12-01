@@ -12,8 +12,12 @@ signal screen_shake(strength: float)
 ## 角色專屬的計量條變了(例如大蛇之力)。ratio 是 0 到 1;full 代表已經滿了、可以使用。
 ## 有計量條的角色覆寫 meter_info(),介面才會在血條下方畫出來。
 signal meter_changed(ratio: float, full: bool)
+## 被招式擊飛後撞上地圖最邊緣的牆。source 是把自己打飛的人,side 是哪一邊的牆(-1 左、1 右)。
+## 對戰場景用它累計「破壁」(見 main.gd 與 wall_break.gd)。
+signal wall_slammed(source: Fighter, side: int)
 
-enum State { IDLE, MOVE, JUMP, DASH, ATTACK, GUARD, HITSTUN, LAUNCHED, DOWN, GETUP, KO, TELEPORT, BURST, CAST, STUNNED }
+## SCRIPTED:演出中(破壁與追擊)。自己不會動、不會被打到,位置與姿勢都由演出的那一方指定。
+enum State { IDLE, MOVE, JUMP, DASH, ATTACK, GUARD, HITSTUN, LAUNCHED, DOWN, GETUP, KO, TELEPORT, BURST, CAST, STUNNED, SCRIPTED }
 
 # 氣量:一格 100,預設最多三格(實際上限看 max_energy)。
 const MAX_ENERGY := 300
@@ -87,6 +91,8 @@ const GUARD_DAMAGE_SCALE := 0.1
 const GROUND_FRICTION := 3000.0
 const BODY_SIZE := Vector2(50, 110)
 const LYING_SIZE := Vector2(110, 36)
+const WALL_SLAM_SPEED := 150.0   # 被擊飛後往牆的方向至少要這麼快,碰到牆才算「撞牆」
+const WALL_BOUNCE := 0.25        # 撞牆後往回彈的速度比例
 
 @export var player_id: int = 1
 @export var body_color: Color = Color(0.9, 0.35, 0.3)
@@ -132,6 +138,9 @@ var puppet_of: Fighter
 ## 目前可活動的水平範圍,由主場景依鏡頭位置更新。
 var arena_min_x: float = -INF
 var arena_max_x: float = INF
+## 地圖最邊緣的牆(角色中心能到的最左、最右),由主場景設定。沒設定就沒有「撞牆」這回事(替身、測試)。
+var stage_min_x: float = -INF
+var stage_max_x: float = INF
 
 var _state_time := 0.0
 var _dash_cooldown := 0.0
@@ -161,6 +170,10 @@ var _combo_hits := 0
 var _combo_damage := 0
 ## 連段到達上限後的那次擊飛:落地前不能再被追打。一般的擊飛則可以在空中被連擊。
 var _launch_protected := false
+## 這一次被擊飛是誰用招式打的(普通攻擊打的是 null)。撞上地圖邊緣的牆時算在他頭上,一次擊飛只算一次。
+var _wall_credit: Fighter
+var _scripted_anim := "idle"   # 演出中要播的動畫
+var _scripted_frame := -1      # 演出中固定在第幾格;-1 是照動畫自己播
 # 打擊手感
 var _hitstop := 0.0            # 命中定格還剩幾秒;定格中不移動、不計時
 var _hitstop_shakes := false   # 定格中要不要左右抖(挨打的一方)
@@ -268,6 +281,7 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_energy_seal_time = 0.0
 	_break_time = 0.0
 	_haunt_time = 0.0
+	_scripted_frame = -1
 	_update_seal_label()
 	_set_hitbox(false)
 	_end_combo()
@@ -285,7 +299,7 @@ func _physics_process(delta: float) -> void:
 	_state_time += delta
 	_dash_cooldown = maxf(_dash_cooldown - delta, 0.0)
 	_tick_energy_seal(delta)
-	if state != State.DASH:
+	if state != State.DASH and state != State.SCRIPTED:
 		velocity.y += GRAVITY * delta
 
 	match state:
@@ -612,6 +626,34 @@ func _tick_launched(delta: float) -> void:
 		Sfx.play("down")
 		_spawn_landing()
 		_set_state(State.DOWN)
+	else:
+		_check_wall_slam()
+
+
+## 被招式擊飛、還在半空中就撞上地圖邊緣的牆:揚起一點煙塵、稍微彈回來,並回報給對戰場景。
+func _check_wall_slam() -> void:
+	if _wall_credit == null:
+		return
+	var side := 0
+	if global_position.x <= stage_min_x + 2.0 and velocity.x < -WALL_SLAM_SPEED:
+		side = -1
+	elif global_position.x >= stage_max_x - 2.0 and velocity.x > WALL_SLAM_SPEED:
+		side = 1
+	if side == 0:
+		return
+	var wall := Vector2(global_position.x + side * BODY_SIZE.x / 2.0, global_position.y - BODY_SIZE.y / 2.0)
+	_spawn_effect("wallhit", wall, Color.WHITE, 1.2, side < 0)
+	screen_shake.emit(9.0)
+	Sfx.play("bounce")
+	velocity.x = -velocity.x * WALL_BOUNCE
+	_report_wall_slam(side)
+
+
+func _report_wall_slam(side: int) -> void:
+	var source := _wall_credit
+	_wall_credit = null
+	if source != null and state == State.LAUNCHED:
+		wall_slammed.emit(source, side)
 
 
 func _tick_ko(delta: float) -> void:
@@ -698,7 +740,11 @@ func _tumble_hit_wall() -> void:
 	screen_shake.emit(18.0)
 	Sfx.play("wall_crash")
 	velocity = Vector2(-_tumble_dir * TUMBLE_WALL_REBOUND.x, TUMBLE_WALL_REBOUND.y)
+	var side := _tumble_dir
 	_stop_tumble()
+	# 撞上的是地圖最邊緣的牆(不是鏡頭的邊緣)才算一次撞牆
+	if (side < 0 and global_position.x <= stage_min_x + 2.0) or (side > 0 and global_position.x >= stage_max_x - 2.0):
+		_report_wall_slam(side)
 
 
 ## 重重摔在地上:腳下的地面裂開、兩圈煙塵往外滾。沒有這個特效時退回一般的沙土。
@@ -858,7 +904,7 @@ func stun(duration: float, damage: int = 0, damage_scale: float = 1.0) -> void:
 	if puppet_of != null:
 		puppet_of.puppet_was_stunned(duration, damage, damage_scale)
 		return
-	if state in [State.KO, State.TELEPORT, State.BURST]:
+	if state in [State.KO, State.TELEPORT, State.BURST, State.SCRIPTED]:
 		return
 	_set_hitbox(false)
 	_stun_damage_scale = 1.0
@@ -917,7 +963,7 @@ func chip(amount: int) -> void:
 	if puppet_of != null:
 		puppet_of.chip(amount)
 		return
-	if state == State.KO or amount <= 0:
+	if state == State.KO or state == State.SCRIPTED or amount <= 0:
 		return
 	_set_health(maxi(health - maxi(int(round(amount * _taken_scale())), 1), 1))
 
@@ -955,6 +1001,116 @@ func meter_info() -> Dictionary:
 ## 給電腦對手的提示:現在是不是該馬上按普通攻擊(有「某招之後按普攻追擊」的角色覆寫)。
 func ai_wants_attack() -> bool:
 	return false
+
+
+## 給觸控按鈕的提示:這個招式鍵("skill"、"skill2"、"super")的冷卻還剩幾秒;0 就是沒有在冷卻。
+## 招式有冷卻時間的角色覆寫。
+func skill_cooldown(_key: String) -> float:
+	return 0.0
+
+
+## 這一下是不是普通攻擊打的(地面連段或空中攻擊)。不是的話就是招式,被打飛去撞牆會算一次「破壁」的計數。
+func hit_is_normal(move: AttackData) -> bool:
+	return move.builds_energy and state == State.ATTACK and _combo_step != SPECIAL_STEP
+
+
+# ---------- 演出(破壁與追擊,見 wall_break.gd) ----------
+
+## 進入演出:手上的動作全部中斷,之後不會動也不會被打到,等演出的那一方指定位置與姿勢。
+func begin_scripted() -> void:
+	_set_hitbox(false)
+	_end_hitstop()
+	_buffer.clear()
+	velocity = Vector2.ZERO
+	_scripted_anim = "idle"
+	_scripted_frame = -1
+	_set_state(State.SCRIPTED, true)
+
+
+func is_scripted() -> bool:
+	return state == State.SCRIPTED
+
+
+## 演出中換姿勢:播哪個動畫、固定在第幾格(-1 是照動畫自己播)、面向哪邊(0 是不變)。
+func scripted_pose(animation: String, frame: int = -1, face: int = 0) -> void:
+	if state != State.SCRIPTED:
+		return
+	if animation != _scripted_anim:
+		_anim_restart = true
+	_scripted_anim = animation
+	_scripted_frame = frame
+	if face != 0:
+		facing = face
+
+
+## 演出中讓整個人轉起來(被打飛出去的樣子);angle 是目前的角度,0 就是不轉了。
+func scripted_spin(angle: float) -> void:
+	if state != State.SCRIPTED:
+		return
+	_tumbling = angle != 0.0
+	_tumble_angle = angle
+
+
+## 演出中挨的一下:直接扣血,不算連段也不受減傷影響。lethal 為 false 時至少留 1 滴血。
+## 回傳是不是被打倒了(打倒的話已經進入 KO)。
+func scripted_damage(amount: int, source: Fighter, lethal: bool) -> bool:
+	if state != State.SCRIPTED:
+		return false
+	_set_health(health - amount if lethal else maxi(health - amount, 1))
+	if health > 0:
+		return false
+	_stop_tumble()
+	var away := int(signf(global_position.x - source.global_position.x))
+	velocity = Vector2((away if away != 0 else source.facing) * 350.0, -450.0)
+	Sfx.play("ko")
+	_set_state(State.KO, true)
+	defeated.emit(self)
+	return true
+
+
+## 演出中挨打的特效(不含傷害):from_side 是攻擊從哪一邊來(-1 左、1 右),heavy 是重擊。
+func scripted_impact(from_side: int, heavy: bool) -> void:
+	var feet := global_position + Vector2(from_side * 10.0, 0.0)
+	if _spawn_effect("crit" if heavy else "spark", feet, Color.WHITE, 1.0, from_side > 0) == null:
+		_spawn_effect("spark", global_position + Vector2(from_side * 18.0, -BODY_SIZE.y * 0.58), SPARK_COLOR, 1.5 if heavy else 1.0)
+	Sfx.play("hit_heavy" if heavy else "hit_light")
+	screen_shake.emit(14.0 if heavy else 4.0)
+
+
+## 把牆撞破的那一下:撞擊點炸開、整個畫面閃過集中線、畫面大震。side 是哪一邊的牆。
+func wall_break_effect(side: int) -> void:
+	var wall := Vector2(global_position.x + side * BODY_SIZE.x / 2.0, global_position.y - BODY_SIZE.y / 2.0)
+	_spawn_effect("wallhit", wall, Color.WHITE, 3.0, side < 0)
+	_spawn_effect("blast", wall, Color(1.0, 0.95, 0.8), 0.9)
+	_spawn_dust(Vector2(global_position.x, global_position.y), 14, 1.6)
+	_impact_frame()
+	_callout("破壁", Color(1.0, 0.85, 0.5))
+	screen_shake.emit(24.0)
+	Sfx.play("wall_crash")
+
+
+## 演出中的招式名稱浮字。
+func scripted_callout(text: String, color: Color, sound: String = "") -> void:
+	_callout(text, color, sound)
+
+
+## 演出結束:被打的一方往 launch 的方向摔出去,落地前不能再被追打。
+func end_scripted_launched(launch: Vector2) -> void:
+	if state != State.SCRIPTED:
+		return
+	_stop_tumble()
+	velocity = launch
+	_set_state(State.LAUNCHED, true)
+	_launch_protected = true
+
+
+## 演出結束:恢復行動(人在半空就讓他自己落下來)。
+func end_scripted(fall: Vector2 = Vector2.ZERO) -> void:
+	if state != State.SCRIPTED:
+		return
+	_stop_tumble()
+	velocity = fall
+	_set_state(State.JUMP if not is_on_floor() or fall.y < 0.0 else State.IDLE, true)
 
 
 ## 給觸控按鈕的提示:招式一現在是不是強化版(是的話按鈕周圍會冒出黑閃的光芒)。
@@ -1032,7 +1188,7 @@ func ai_wants_super() -> bool:
 func is_invulnerable() -> bool:
 	if state == State.LAUNCHED:
 		return _launch_protected
-	return state in [State.KO, State.DOWN, State.GETUP, State.TELEPORT, State.BURST]
+	return state in [State.KO, State.DOWN, State.GETUP, State.TELEPORT, State.BURST, State.SCRIPTED]
 
 
 ## 吸引類的招式(蒼、順轉「蒼」)能不能拉動這個角色。
@@ -1088,7 +1244,7 @@ func blown_away(source: Fighter) -> void:
 	if puppet_of != null:
 		puppet_of.blown_away(source)
 		return
-	if state in [State.KO, State.DOWN, State.GETUP, State.LAUNCHED, State.TELEPORT, State.BURST]:
+	if state in [State.KO, State.DOWN, State.GETUP, State.LAUNCHED, State.TELEPORT, State.BURST, State.SCRIPTED]:
 		return
 	var away := int(signf(global_position.x - source.global_position.x))
 	if away == 0:
@@ -1259,6 +1415,10 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 		velocity.x = away * move.knockback.x
 		_stun_time = move.hitstun
 		_set_state(State.HITSTUN, true)
+	# 這一下把自己打到半空的話,記下是不是招式打的(普通攻擊不算),之後撞牆才知道算誰的
+	_wall_credit = null
+	if state == State.LAUNCHED and not attacker.hit_is_normal(move):
+		_wall_credit = attacker.puppet_of if attacker.puppet_of != null else attacker
 	_hit_feedback(attacker, move.launches or health <= 0)
 
 
@@ -1278,6 +1438,8 @@ func _set_state(new_state: State, force: bool = false) -> void:
 		_sink = 0.0
 	if new_state != State.LAUNCHED and new_state != State.KO:
 		_stop_tumble()
+	if new_state != State.LAUNCHED:
+		_wall_credit = null
 	if new_state == State.IDLE:
 		_end_combo()
 
@@ -1791,6 +1953,7 @@ func _update_sprite() -> void:
 			animation = "getup"
 			duration = GETUP_TIME
 		State.KO: animation = "ko" if is_on_floor() else "launched"
+		State.SCRIPTED: animation = _scripted_anim
 
 	animation = _resolve_animation(animation)
 	if animation != "" and (animation != _current_anim or _anim_restart):
@@ -1802,6 +1965,8 @@ func _update_sprite() -> void:
 		_current_anim = animation
 	_anim_restart = false
 	_sprite.flip_h = facing < 0
+	if state == State.SCRIPTED and _scripted_frame >= 0 and animation != "":
+		_sprite.frame = mini(_scripted_frame, _sprite.sprite_frames.get_frame_count(animation) - 1)
 
 	var tint := Color.WHITE
 	match state:

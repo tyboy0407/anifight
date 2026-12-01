@@ -321,7 +321,7 @@ func _exit_tree() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _rage_pending and state != State.KO:
+	if _rage_pending and state != State.KO and state != State.SCRIPTED:
 		_rage_pending = false
 		_enter_rage()
 	if _chase_time > 0.0 and _can_chase() and _pressed("attack"):

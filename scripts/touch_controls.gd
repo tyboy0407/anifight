@@ -31,6 +31,8 @@ const GLOW_PULSE := 0.18           # 明暗起伏的幅度
 const GLOW_FLICKER := 0.09         # 閃電每隔多久換一次形狀
 const GLOW_BOLTS := 6
 const GLOW_DARK := Color(0.05, 0.02, 0.04)
+const COOLDOWN_KEYS: Array[String] = ["skill", "skill2", "super"]
+const COOLDOWN_GREY := Color(0.38, 0.38, 0.42)   # 冷卻中按鈕的顏色
 
 ## 按鈕配置。offset 是按鈕中心離「所在那一側的下方角落」的距離;size 是直徑或寬高。
 const LAYOUT := [
@@ -39,8 +41,8 @@ const LAYOUT := [
 	{"key": "down", "action": "down", "shape": "rect", "side": "left", "offset": Vector2(146, 62), "size": Vector2(180, 112), "text": "防禦", "passby": true},
 	{"key": "attack", "action": "attack", "shape": "circle", "side": "right", "offset": Vector2(181, 105), "size": Vector2(156, 156), "text": "普攻", "font": 34},
 	{"key": "skill", "action": "skill", "shape": "circle", "side": "right", "offset": Vector2(368, 82), "size": Vector2(88, 88), "text": "招式一", "font": 20},
-	{"key": "skill2", "action": "skill2", "shape": "circle", "side": "right", "offset": Vector2(319, 224), "size": Vector2(104, 104), "text": "招式二", "font": 22},
-	{"key": "super", "action": "super", "shape": "circle", "side": "right", "offset": Vector2(156, 286), "size": Vector2(126, 126), "text": "大招", "font": 26},
+	{"key": "skill2", "action": "skill2", "shape": "circle", "side": "right", "offset": Vector2(319, 224), "size": Vector2(88, 88), "text": "招式二", "font": 20},
+	{"key": "super", "action": "super", "shape": "circle", "side": "right", "offset": Vector2(156, 286), "size": Vector2(88, 88), "text": "大招", "font": 20},
 	{"key": "jump", "action": "jump", "shape": "circle", "side": "right", "offset": Vector2(48, 186), "size": Vector2(92, 92), "text": "跳", "font": 24},
 	# 衝刺鍵沒有固定的動作,由 _on_dash_pressed 決定要送出什麼
 	{"key": "dash", "action": "", "shape": "circle", "side": "right", "offset": Vector2(49, 60), "size": Vector2(86, 86), "text": DASH_TEXT, "font": 22},
@@ -63,6 +65,7 @@ var _skill_button: TouchScreenButton
 var _skill_radius := 0.0
 var _skill2_button: TouchScreenButton
 var _skill2_radius := 0.0
+var _cooldown_parts: Dictionary = {}  # 招式鍵 -> {node 按鈕, label 原本的字, count 倒數的數字}
 var _skill_glow: Node2D
 var _glow_bolts: Array[Line2D] = []
 var _glow_time := 0.0
@@ -117,6 +120,7 @@ func _process(delta: float) -> void:
 				_pulse("teleport")
 	_update_dash_label()
 	_update_skill_glow(delta)
+	_update_cooldowns()
 
 
 func set_match_over(is_over: bool) -> void:
@@ -305,6 +309,42 @@ func _add_button(spec: Dictionary) -> void:
 	elif spec.key == "skill2":
 		_skill2_button = button
 		_skill2_radius = button_size.x / 2.0
+	if spec.key in COOLDOWN_KEYS:
+		_add_cooldown_count(spec.key, button, label, button_size)
+
+
+## 招式鍵上的冷卻倒數:一個大大的數字,平常藏著。
+func _add_cooldown_count(key: String, button: TouchScreenButton, label: Label, button_size: Vector2) -> void:
+	var count := Label.new()
+	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	count.add_theme_font_size_override("font_size", 38)
+	count.add_theme_color_override("font_outline_color", Color.BLACK)
+	count.add_theme_constant_override("outline_size", 8)
+	count.size = button_size
+	count.position = -button_size / 2.0
+	count.visible = false
+	button.add_child(count)
+	_cooldown_parts[key] = {"node": button, "label": label, "count": count}
+
+
+## 冷卻中的招式鍵:整顆反灰,圈內顯示還剩幾秒。
+func _update_cooldowns() -> void:
+	for key: String in _cooldown_parts:
+		var parts: Dictionary = _cooldown_parts[key]
+		var left := fighter.skill_cooldown(key) if fighter != null else 0.0
+		var cooling := left > 0.0
+		var node: TouchScreenButton = parts.node
+		var count: Label = parts.count
+		node.modulate = Color(COOLDOWN_GREY, node.modulate.a) if cooling else Color(1, 1, 1, node.modulate.a)
+		count.visible = cooling
+		if parts.label != null:
+			(parts.label as Label).visible = not cooling
+		if cooling:
+			# 字不跟著按鈕變灰,倒數才看得清楚
+			count.modulate = Color(1.0 / COOLDOWN_GREY.r, 1.0 / COOLDOWN_GREY.g, 1.0 / COOLDOWN_GREY.b, 1.0 / maxf(node.modulate.a, 0.2))
+			count.text = str(ceili(left))
 
 
 func _make_panel(panel_size: Vector2, corner_radius: int) -> Panel:

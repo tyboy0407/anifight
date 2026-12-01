@@ -359,6 +359,13 @@ func _try_character_actions() -> bool:
 	return false
 
 
+func skill_cooldown(key: String) -> float:
+	match key:
+		"skill": return _skill1_cooldown
+		"skill2": return _friend_cooldown if skill2_empowered() else 0.0
+	return 0.0
+
+
 ## 招式一現在是不是「飛走吧!」(里香在場,而且已經領悟了)。
 func _shouts() -> bool:
 	return in_rika_state() and _knows("speech")

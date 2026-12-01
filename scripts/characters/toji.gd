@@ -232,6 +232,15 @@ func _swap_weapon(new_weapon: Weapon) -> void:
 	_start_cast(SWAP_TIME, SWAP_TIME + 1.0, func() -> void: pass, "guard")
 
 
+## 招式一、招式二的冷卻只在手上已經是那把武器時才擋得住出招(換武器隨時可以);大招是咒縛的冷卻。
+func skill_cooldown(key: String) -> float:
+	match key:
+		"skill": return _spin_cooldown if weapon == Weapon.CLEAVER else 0.0
+		"skill2": return _backstab_cooldown if weapon == Weapon.DAGGER else 0.0
+		"super": return _bind_cooldown
+	return 0.0
+
+
 func _try_character_actions() -> bool:
 	if _skill2_pressed():
 		if weapon != Weapon.DAGGER:

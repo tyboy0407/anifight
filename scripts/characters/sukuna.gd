@@ -89,6 +89,10 @@ func _physics_process(delta: float) -> void:
 	_tick_domain(delta)
 
 
+func skill_cooldown(key: String) -> float:
+	return _dismantle_cooldown if key == "skill" else 0.0
+
+
 func _try_character_actions() -> bool:
 	if _skill2_pressed():
 		# 捌:對手不在近身範圍內就放不出來,也不扣氣。

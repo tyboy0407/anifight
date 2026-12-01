@@ -92,6 +92,10 @@ func _physics_process(delta: float) -> void:
 		(_domain_node.get_node("Art") as Node2D).global_position = _screen_center()
 
 
+func skill_cooldown(key: String) -> float:
+	return _blue_cooldown if key == "skill" else 0.0
+
+
 func _try_character_actions() -> bool:
 	if _skill2_pressed():
 		if _spend_energy(RED_COST):

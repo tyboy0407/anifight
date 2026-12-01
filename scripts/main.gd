@@ -24,6 +24,13 @@ const KO_SLOWMO_TIME := 0.6    # 慢動作持續的實際秒數
 const COMMON_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
 const STORY_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   M 聲音開關   Esc 回故事"
 const STORY_WIN_DELAY := 2.6    # 故事模式打贏後,過多久回到故事畫面
+# 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
+const WALL_BREAK_HITS := 2
+## 每個場景的背景圖檔名開頭,以及地板線以下露出來的顏色。破壁一次就換下一個,兩個場景來回換。
+const SCENES: Array[Dictionary] = [
+	{"prefix": "", "ground": Color8(46, 42, 60)},
+	{"prefix": "grove_", "ground": Color8(46, 41, 42)},
+]
 const NET_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   M 聲音開關   Esc 回選角"
 # 連線對戰:雙方各自模擬,只互傳按鍵。每一格都要等雙方這一格的按鍵到齊才往前算,
 # 所以兩邊算出來的每一格完全一樣;自己的按鍵延後 GameState.net_delay 格才生效,讓對方來得及收到。
@@ -45,7 +52,13 @@ var _time_left := ROUND_TIME
 var _round_active := false
 var _match_over := false
 var _sky: TextureRect
-var _scenery: Array[Dictionary] = []  # 跟著鏡頭移動的景物層:{sprite, parallax}
+var _scenery: Array[Dictionary] = []  # 跟著鏡頭移動的景物層:{sprite, parallax, name, on_floor}
+var _scene_index := 0               # 現在在哪一個場景(SCENES 的第幾個);整場對戰保留,新的一場回到第一個
+var _wall_hits: Array[int] = [0, 0] # 每位玩家用招式把對手打去撞牆的次數;整場累計,破壁後歸零
+var _break := WallBreak.new()
+var _wall_break_hits := WALL_BREAK_HITS  # 撞牆幾次會破壁;獨立成變數是為了測試時可以調低
+var _break_pending: Array = []      # 這一格有人撞破了牆:[攻擊方的編號, 哪一邊的牆],下一次推進時開始演出
+var _flash: ColorRect               # 破壁換場景時蓋住整個畫面的白色
 var _shake_time := 0.0
 var _shake_strength := 0.0
 var _cpu: CpuController
@@ -86,6 +99,7 @@ func _ready() -> void:
 	if not _story.is_empty():
 		_rounds_to_win = int(_story.get("rounds", 1))
 	_build_backdrop()
+	_setup_wall_break()
 	_spawn_fighters()
 	_cpu = CpuController.new()
 	_cpu.name = "Cpu"
@@ -164,8 +178,8 @@ func _process(delta: float) -> void:
 			_net_label_clock = 0.5
 			_hud.set_p2_mode("連線對戰  %s" % _net.describe())
 		return
-	if not _round_active:
-		return
+	if not _round_active or _break.active():
+		return  # 破壁與追擊的演出期間,倒數先停著
 	_time_left -= delta
 	_hud.set_time(_time_left)
 	if _time_left <= 0.0:
@@ -190,6 +204,10 @@ func _tick_shake(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if _net != null:
 		_net_frame(delta)
+	else:
+		_tick_break(delta)
+	if _break.camera_locked():
+		return  # 牆剛被撞破:鏡頭停在原地,看著兩個人飛出畫面
 	var mid := (_fighters[0].global_position.x + _fighters[1].global_position.x) / 2.0
 	var cam_x := clampf(mid, STAGE_LEFT + CAMERA_HALF_WIDTH, STAGE_RIGHT - CAMERA_HALF_WIDTH)
 	_camera.global_position = Vector2(cam_x, CAMERA_Y)
@@ -197,7 +215,8 @@ func _physics_process(delta: float) -> void:
 	for fighter in _fighters:
 		fighter.arena_min_x = cam_x - VIEW_HALF
 		fighter.arena_max_x = cam_x + VIEW_HALF
-		fighter.global_position.x = clampf(fighter.global_position.x, fighter.arena_min_x, fighter.arena_max_x)
+		if not fighter.is_scripted():  # 演出中的人會飛到畫面外
+			fighter.global_position.x = clampf(fighter.global_position.x, fighter.arena_min_x, fighter.arena_max_x)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -221,6 +240,10 @@ func _spawn_fighters() -> void:
 		add_child(fighter)
 		if not _story.is_empty():
 			fighter.apply_story(_story.setups[i])
+		# 角色中心能到的最左與最右,就是地圖最邊緣的牆
+		fighter.stage_min_x = STAGE_LEFT + CAMERA_HALF_WIDTH - VIEW_HALF
+		fighter.stage_max_x = STAGE_RIGHT - CAMERA_HALF_WIDTH + VIEW_HALF
+		fighter.wall_slammed.connect(_on_wall_slammed.bind(i))
 		_fighters.append(fighter)
 	_fighters[0].opponent = _fighters[1]
 	_fighters[1].opponent = _fighters[0]
@@ -297,6 +320,8 @@ func _start_match() -> void:
 		_touch.set_match_over(false)
 	_wins = [0, 0]
 	_round_number = 0
+	_wall_hits = [0, 0]
+	_set_scene(0)
 	_hud.set_wins(0, 0)
 	for fighter in _fighters:
 		fighter.new_match()
@@ -304,6 +329,8 @@ func _start_match() -> void:
 
 
 func _start_round() -> void:
+	_break_pending.clear()
+	_break.cancel()
 	_round_number += 1
 	var center := (STAGE_LEFT + STAGE_RIGHT) / 2.0
 	_fighters[0].reset(Vector2(center - SPAWN_GAP, FLOOR_Y), 1)
@@ -406,11 +433,13 @@ func _net_frame(delta: float) -> void:
 func _sim_tick(delta: float, pressed: int) -> void:
 	for fighter in _fighters:
 		fighter._physics_process(delta)
+	_tick_break(delta)
 	if _round_active:
-		_time_left -= delta
-		_hud.set_time(_time_left)
-		if _time_left <= 0.0:
-			_on_time_up()
+		if not _break.active():  # 演出期間倒數先停著
+			_time_left -= delta
+			_hud.set_time(_time_left)
+			if _time_left <= 0.0:
+				_on_time_up()
 	elif _round_end_ticks > 0:
 		_round_end_ticks -= 1
 		if _round_end_ticks == 0:
@@ -489,7 +518,8 @@ func _net_receive() -> void:
 
 ## 把這一格雙方的狀態濃縮成一個數字,和對方算的比對。
 func _net_check() -> void:
-	var parts: Array = [_net_tick, roundi(_time_left * 60.0), _wins[0], _wins[1], _round_number]
+	var parts: Array = [_net_tick, roundi(_time_left * 60.0), _wins[0], _wins[1], _round_number,
+			_wall_hits[0], _wall_hits[1], _scene_index, int(_break.phase)]
 	for fighter in _fighters:
 		parts.append_array([roundi(fighter.global_position.x * 16.0), roundi(fighter.global_position.y * 16.0),
 				fighter.health, fighter.energy, int(fighter.state), fighter.facing])
@@ -603,6 +633,75 @@ func _story_match_over(won: bool, headline: String) -> void:
 		_hud.show_message("%s\n敗北…\nEnter 再挑戰   Esc 回故事" % headline)
 
 
+# ---------- 破壁與追擊 ----------
+
+func _setup_wall_break() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 2  # 蓋住對戰畫面,但在血條與按鈕底下
+	add_child(layer)
+	_hud.layer = 3
+	_flash = ColorRect.new()
+	_flash.color = Color(1, 1, 1, 0)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(_flash)
+	_break.stage_left = STAGE_LEFT
+	_break.stage_right = STAGE_RIGHT
+	_break.floor_y = FLOOR_Y
+	_break.on_swap = func() -> void: _set_scene((_scene_index + 1) % SCENES.size())
+	_break.on_flash = func(amount: float) -> void: _flash.color.a = amount
+	_break.on_done = _on_break_done
+
+
+## 有人被招式打飛去撞地圖邊緣的牆:算在打他的人頭上,滿兩次就把牆撞破。
+func _on_wall_slammed(source: Fighter, side: int, victim_index: int) -> void:
+	var attacker_index := 1 - victim_index
+	if not _round_active or _break.active() or source != _fighters[attacker_index]:
+		return
+	_wall_hits[attacker_index] += 1
+	if _wall_hits[attacker_index] < _wall_break_hits:
+		return
+	# 追擊的人自己正在挨打或倒地的話,這一次先不破;次數留著,下一次撞牆再破
+	if _fighters[attacker_index].state in [Fighter.State.KO, Fighter.State.HITSTUN, Fighter.State.LAUNCHED, Fighter.State.DOWN,
+			Fighter.State.GETUP, Fighter.State.STUNNED]:
+		return
+	_break_pending = [attacker_index, side]
+
+
+## 每一格推進一次演出(單機在 _physics_process,連線對戰在 _sim_tick,雙方在同一格做同樣的事)。
+func _tick_break(delta: float) -> void:
+	if not _break_pending.is_empty():
+		var attacker: Fighter = _fighters[_break_pending[0]]
+		var victim: Fighter = _fighters[1 - int(_break_pending[0])]
+		var side: int = _break_pending[1]
+		_break_pending.clear()
+		if _round_active and victim.state == Fighter.State.LAUNCHED and attacker.state != Fighter.State.KO:
+			_wall_hits[_fighters.find(attacker)] = 0
+			_break.start(attacker, victim, side)
+	_break.tick(delta)
+
+
+func _on_break_done() -> void:
+	for fighter in _fighters:
+		fighter.input_enabled = _round_active
+
+
+## 換到第幾個場景:把每一層景物換成那個場景的圖。
+func _set_scene(index: int) -> void:
+	_scene_index = index
+	var scene: Dictionary = SCENES[index]
+	for layer: Dictionary in _scenery:
+		var texture := _stage_texture(str(scene.prefix) + str(layer.name))
+		if texture == null:
+			continue
+		var sprite: Sprite2D = layer.sprite
+		sprite.texture = texture
+		sprite.region_rect = Rect2(0, 0, SCENERY_WIDTH / STAGE_SCALE, texture.get_height())
+		sprite.position.y = FLOOR_Y if layer.on_floor else FLOOR_Y - texture.get_height() * STAGE_SCALE
+	if not _scenery.is_empty():
+		$Ground.color = scene.ground
+
+
 # ---------- 場景佈置 ----------
 
 ## 點陣背景(圖由 tools/make_stage.py 產生):夜空固定在畫面上,遠山、中景、地面
@@ -628,7 +727,8 @@ func _build_backdrop() -> void:
 	if ground != null:
 		# 地面的圖從地板線往下鋪;更下面露出來的部分用圖案最底下的顏色接上
 		ground.position.y = FLOOR_Y
-		$Ground.color = Color8(46, 42, 60)
+		_scenery[-1].on_floor = true
+		$Ground.color = SCENES[0].ground
 
 
 func _stage_texture(layer_name: String) -> Texture2D:
@@ -653,7 +753,7 @@ func _add_scenery(layer_name: String, parallax: float, z: int) -> Sprite2D:
 	sprite.z_index = z
 	sprite.position = Vector2(SCENERY_LEFT, FLOOR_Y - texture.get_height() * STAGE_SCALE)
 	add_child(sprite)
-	_scenery.append({"sprite": sprite, "parallax": parallax})
+	_scenery.append({"sprite": sprite, "parallax": parallax, "name": layer_name, "on_floor": false})
 	return sprite
 
 

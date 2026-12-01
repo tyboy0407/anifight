@@ -178,12 +178,114 @@ def ground() -> np.ndarray:
     return image
 
 
+# ---------- 第二個場景:神社後方的竹林(「破壁」把人打進來的地方) ----------
+# 檔名前面多一個 grove_;夜空和第一個場景共用。用另一個亂數來源,才不會改到第一個場景的圖。
+
+grove_rng = np.random.default_rng(23)
+
+
+def bamboo(image: np.ndarray, x: int, base: int, height: int, thick: int, stalk, shade, leaf) -> None:
+    """一根竹子:竹竿上每隔一段有一圈竹節,頂端幾叢往兩邊垂的葉子。"""
+    top = base - height
+    fill(image, x, top, thick, height, stalk)
+    fill(image, x + thick - 1, top, 1, height, shade)
+    for y in range(base - 9, top, -13):
+        fill(image, x, y, thick, 1, shade)
+    for ox, oy, length, slope in [(-1, 2, 9, 1), (thick, 6, 10, -1), (-1, 14, 7, 1), (thick, 20, 8, -1), (-1, 28, 6, 1)]:
+        for step in range(length):
+            lx = x + ox + (step if slope < 0 else -step)
+            fill(image, lx, top + oy + step // 2, 2, 1, leaf)
+
+
+def grove_far() -> np.ndarray:
+    width, height = 320, 110
+    image = canvas(width, height)
+    hill = (24, 34, 52)
+    for x in range(width):
+        t = 2 * math.pi * x / width
+        fill(image, x, int(52 + 12 * math.sin(t + 1.1) + 5 * math.sin(4 * t + 0.3)), 1, height, hill)
+    # 遠處密密的竹影:只看得出一根根細長的剪影
+    for x in range(0, width, 5):
+        tall = int(grove_rng.integers(58, 100))
+        fill(image, x + int(grove_rng.integers(0, 3)), height - tall, 1, tall, (30, 46, 60))
+        if grove_rng.random() < 0.6:
+            fill(image, x - 2, height - tall + int(grove_rng.integers(2, 10)), 5, 2, (34, 54, 64))
+    return image
+
+
+def lantern(image: np.ndarray, x: int, base: int) -> None:
+    """石燈籠:基座、柱子、亮著的火袋與寬寬的笠。"""
+    stone, dark, glow = (86, 88, 104), (52, 54, 70), (244, 206, 128)
+    fill(image, x - 5, base - 3, 11, 3, dark)
+    fill(image, x - 2, base - 16, 5, 13, stone)
+    fill(image, x - 4, base - 24, 9, 8, stone)
+    fill(image, x - 2, base - 22, 5, 5, glow)
+    fill(image, x - 7, base - 27, 15, 3, dark)
+    fill(image, x - 4, base - 29, 9, 2, dark)
+    fill(image, x - 1, base - 31, 3, 2, stone)
+
+
+def grove_mid() -> np.ndarray:
+    width, height = 320, 150
+    image = canvas(width, height)
+    base = height
+    # 竹林深處一片暗綠,底下是長了青苔的土坡
+    fill(image, 0, base - 30, width, 30, (26, 40, 46))
+    fill(image, 0, base - 32, width, 2, (36, 58, 56))
+    stalk, shade, leaf = (58, 96, 78), (34, 62, 56), (48, 84, 66)
+    for x in [8, 34, 52, 96, 118, 150, 176, 214, 236, 262, 288, 306]:
+        tall = int(grove_rng.integers(104, 146))
+        bamboo(image, x, base - int(grove_rng.integers(4, 16)), tall, 3 if grove_rng.random() < 0.6 else 4, stalk, shade, leaf)
+    # 兩根竹子之間拉著一條注連繩,垂著幾條白色的紙垂
+    for x in range(118, 151):
+        sag = int(5 * math.sin(math.pi * (x - 118) / 32))
+        fill(image, x, base - 86 + sag, 1, 2, (176, 150, 96))
+    for x in [124, 134, 144]:
+        sag = int(5 * math.sin(math.pi * (x - 118) / 32))
+        fill(image, x, base - 84 + sag, 2, 7, (230, 230, 236))
+    lantern(image, 76, base - 8)
+    lantern(image, 198, base - 8)
+    # 路邊的石頭與一尊小小的石祠
+    for x, w in [(20, 9), (166, 7), (250, 11)]:
+        fill(image, x, base - 12, w, 6, (70, 74, 88))
+        fill(image, x + 1, base - 14, w - 2, 2, (58, 86, 70))
+    fill(image, 276, base - 26, 14, 18, (78, 80, 96))
+    fill(image, 273, base - 30, 20, 4, (50, 52, 68))
+    fill(image, 280, base - 20, 6, 8, (30, 30, 44))
+    return image
+
+
+def grove_ground() -> np.ndarray:
+    width, height = 96, 40
+    image = canvas(width, height)
+    fill(image, 0, 0, width, height, (60, 52, 50))
+    fill(image, 0, 0, width, 2, (98, 112, 88))    # 最上緣一層青苔受光
+    fill(image, 0, 2, width, 1, (70, 82, 66))
+    # 踩實的泥土:越下面越暗
+    for y, h, color in [(3, 11, (66, 57, 54)), (14, 12, (56, 49, 48)), (26, 14, (46, 41, 42))]:
+        fill(image, 0, y, width, h, color)
+    # 落葉、小石子與幾道淺淺的溝
+    for _ in range(22):
+        x, y = int(grove_rng.integers(0, width)), int(grove_rng.integers(4, height - 2))
+        kind = grove_rng.random()
+        if kind < 0.5:
+            fill(image, x, y, 3, 1, (104, 118, 72))
+        elif kind < 0.8:
+            image[y, x] = (36, 32, 34, 255)
+        else:
+            fill(image, x, y, 5, 1, (40, 36, 38))
+    return image
+
+
 def main() -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     save(sky(), "sky.png")
     save(far(), "far.png")
     save(mid(), "mid.png")
     save(ground(), "ground.png")
+    save(grove_far(), "grove_far.png")
+    save(grove_mid(), "grove_mid.png")
+    save(grove_ground(), "grove_ground.png")
     print(f"輸出到 {OUTPUT.relative_to(ROOT)}")
 
 
