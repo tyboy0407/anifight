@@ -9,7 +9,7 @@ pixelfx(https://github.com/patch-gg/pixelfx,MIT 授權)是一套用程式畫的�
     assets/domain_void_fx/、assets/domain_shrine_fx/   領域展開的背景(無量空處、伏魔御廚子)
     assets/naruto_fx/    火影忍者系列角色的特效(苦無、螺旋丸、飛雷神印記、影分身的白煙)
     assets/sasuke_fx/    宇智波佐助的特效(千鳥、雷槍、豪火球、燃燒、麒麟、麻痺)
-    assets/geto_fx/      夏油傑的咒靈(蜈蚣、鯊魚、漩渦、咒靈衝擊波)
+    assets/geto_fx/      夏油傑的咒靈(蜈蚣、鯊魚、漩渦、咒靈衝擊波)和計量用的咒靈球
 
     python tools/import_pixelfx.py            # 全部重做
     python tools/import_pixelfx.py --only summons_fx,domain_void_fx   # 只重做其中幾組
@@ -201,6 +201,9 @@ GETO = {
     "vortex": dict(id="anifight/curse-vortex", loop=True),
     # 射出去的咒靈衝擊波(循環):圖長 424 像素,對齊點在起點;遊戲裡橫向拉到判定的長度
     "wave": dict(id="anifight/curse-wave", loop=True),
+    # 咒靈球(循環)和還沒有球的空位(一格):血條下方的咒靈計量用。對齊點在球心
+    "orb": dict(id="anifight/curse-orb", loop=True),
+    "orb_empty": dict(id="anifight/curse-orb", opts={"mode": "empty"}, max_frames=1, loop=True),
 }
 
 # 輸出資料夾(assets 底下) -> 裡面有哪些動畫、遊戲裡的顯示倍率

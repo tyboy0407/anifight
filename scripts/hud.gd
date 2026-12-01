@@ -12,12 +12,21 @@ const METER_TOP := 60.0
 const METER_HEIGHT := 9.0
 const METER_WIDTH := 300.0
 const METER_SPACE := 15.0
+## 一顆一顆的計量(夏油傑的咒靈球):info 帶 "orbs" 時不畫長條,改成排一列球。
+const ORB_SCALE := 2.0     # 球的圖放大幾倍(圖上直徑 16 像素)
+const ORB_STEP := 36.0     # 相鄰兩顆球的間距
+const ORB_ROW := 32.0      # 這一列的高度
+const ORB_SPACE := 34.0    # 血條下面的東西往下讓多少
 
 var _bars: Array[ProgressBar] = []
 var _energy_bars: Array = [[], []]
 var _meters: Array = [null, null]        # 角色專屬計量條(例如大蛇之力);沒有的那一側是 null
 var _meter_labels: Array = [null, null]
 var _meter_shift: Array[float] = [0.0, 0.0]  # 有計量條的那一側,氣量格與名字往下讓出的高度
+var _orb_rows: Array = [null, null]      # 用球顯示計量的那一側:裝著整列球的節點
+var _orbs: Array = [[], []]              # 每一側的球(AnimatedSprite2D),從畫面外側往中央排
+var _orb_counts: Array[int] = [-1, -1]   # 上次顯示幾顆(用來判斷剛多一顆還是剛用掉)
+var _orb_sheets: Dictionary = {}         # 圖檔資料夾 -> SpriteSheetLoader 載入的結果
 var _root: Control
 var _win_labels: Array[Label] = []
 var _combo_labels: Array[Label] = []
@@ -115,9 +124,12 @@ func set_energy(player_index: int, current: int, maximum: int) -> void:
 
 ## 角色專屬的計量條(例如大蛇之力),畫在血條正下方。info 是 {"name", "color"};
 ## 另外可以有 "segments"(分成幾層,層與層之間畫分隔線)和 "text"(取代名稱顯示的文字)。
+## 帶 "orbs" 的話改用一顆顆球顯示(見 _set_orbs)。
 ## 第一次呼叫時才建立,並把這一側的氣量格、名字往下挪。滿了會變亮並閃爍。
 func set_meter(player_index: int, info: Dictionary, ratio: float, full: bool) -> void:
 	if info.is_empty():
+		return
+	if info.has("orbs") and _set_orbs(player_index, info, full):
 		return
 	if _meters[player_index] == null:
 		_build_meter(player_index, info)
@@ -181,16 +193,131 @@ func _build_meter(player_index: int, info: Dictionary) -> void:
 	label.offset_top = METER_TOP - 5
 	label.offset_bottom = METER_TOP + METER_HEIGHT + 5
 	_meter_labels[player_index] = label
-	# 這一側原本排在血條下面的東西往下讓
-	_meter_shift[player_index] = METER_SPACE
+	_make_room(player_index, METER_SPACE)
+
+
+## 這一側原本排在血條下面的東西(氣量格、名字、模式說明)往下讓出 space 這麼高。
+func _make_room(player_index: int, space: float) -> void:
+	_meter_shift[player_index] = space
+	var moved: Array[Control] = [_win_labels[player_index]]
 	for segment: ProgressBar in _energy_bars[player_index]:
-		segment.offset_top += METER_SPACE
-		segment.offset_bottom += METER_SPACE
-	_win_labels[player_index].offset_top += METER_SPACE
-	_win_labels[player_index].offset_bottom += METER_SPACE
-	if not left:
-		_mode_label.offset_top += METER_SPACE
-		_mode_label.offset_bottom += METER_SPACE
+		moved.append(segment)
+	if player_index == 1:
+		moved.append(_mode_label)
+	for control in moved:
+		control.offset_top += space
+		control.offset_bottom += space
+	# 連段數原本就離得比較遠:只補上比一般計量條多讓出來的部分
+	var extra := maxf(space - METER_SPACE, 0.0)
+	_combo_labels[player_index].offset_top += extra
+	_combo_labels[player_index].offset_bottom += extra
+
+
+## 用一顆顆球顯示的計量。info.orbs 是 {"dir", "full", "empty"}(圖檔資料夾、有球與空位的動畫名稱),
+## 另外有 "count"(現在幾顆)、"max"(最多幾顆)、"progress"(下一顆凝聚到哪裡,0 到 1)。
+## 圖檔載不到時回傳 false,由呼叫的人改畫一般的長條。
+func _set_orbs(player_index: int, info: Dictionary, full: bool) -> bool:
+	var spec: Dictionary = info.orbs
+	if not _orb_sheets.has(spec.dir):
+		_orb_sheets[spec.dir] = SpriteSheetLoader.load_character(spec.dir)
+	var sheet: Dictionary = _orb_sheets[spec.dir]
+	if sheet.is_empty() or not sheet.frames.has_animation(spec.full):
+		return false
+	if _orb_rows[player_index] == null:
+		_build_orbs(player_index, info, sheet)
+	var count: int = info.get("count", 0)
+	var progress: float = info.get("progress", 0.0)
+	var before := _orb_counts[player_index]
+	_orb_counts[player_index] = count
+	var orbs: Array = _orbs[player_index]
+	for index in orbs.size():
+		var orb: AnimatedSprite2D = orbs[index]
+		if index < count:
+			orb.visible = true
+			orb.scale = Vector2.ONE * ORB_SCALE
+			orb.modulate = Color(1.2, 1.2, 1.2) if full else Color.WHITE
+			if before >= 0 and index >= before:
+				_orb_puff(player_index, orb.position, sheet, spec.full, true)   # 剛凝成一顆
+		else:
+			if index < before:
+				_orb_puff(player_index, orb.position, sheet, spec.full, false)  # 剛用掉
+			# 下一顆正在凝聚:在空位裡由小變大,還沒成形所以半透明
+			orb.visible = index == count and progress > 0.02
+			orb.scale = Vector2.ONE * ORB_SCALE * lerpf(0.3, 0.8, progress)
+			orb.modulate = Color(1, 1, 1, lerpf(0.3, 0.65, progress))
+	var label: Label = _meter_labels[player_index]
+	var text := str(info.get("text", info.name))
+	label.text = "%s MAX" % text if full else text
+	label.modulate = Color(1, 1, 1, 1.0 if full else 0.8)
+	return true
+
+
+func _build_orbs(player_index: int, info: Dictionary, sheet: Dictionary) -> void:
+	var left := player_index == 0
+	var side := 1.0 if left else -1.0
+	# 一個沒有大小的節點釘在血條外側的下方,球都用它的座標排
+	var row := Control.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.anchor_left = 0.0 if left else 1.0
+	row.anchor_right = row.anchor_left
+	row.offset_left = 40.0 * side
+	row.offset_right = row.offset_left
+	row.offset_top = METER_TOP
+	row.offset_bottom = METER_TOP
+	_root.add_child(row)
+	_orb_rows[player_index] = row
+	var spec: Dictionary = info.orbs
+	var maximum: int = info.get("max", 1)
+	for index in maximum:
+		var at := Vector2(side * (index + 0.5) * ORB_STEP, ORB_ROW / 2.0)
+		if sheet.frames.has_animation(spec.get("empty", "")):
+			var socket := _orb_sprite(sheet, spec.empty)
+			socket.position = at
+			row.add_child(socket)
+		var orb := _orb_sprite(sheet, spec.full)
+		orb.position = at
+		# 每顆球的紋路錯開,不要整排一起轉
+		orb.frame = (index * 5) % sheet.frames.get_frame_count(spec.full)
+		row.add_child(orb)
+		_orbs[player_index].append(orb)
+	# 顆數寫在最後一顆球的旁邊
+	var label := _make_label(_root, 14, HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT)
+	label.add_theme_color_override("font_color", (info.color as Color).lightened(0.45))
+	label.add_theme_constant_override("outline_size", 4)
+	var near := 40.0 + maximum * ORB_STEP + 6.0
+	if left:
+		label.offset_left = near
+		label.offset_right = near + 150
+	else:
+		label.anchor_left = 1.0
+		label.anchor_right = 1.0
+		label.offset_left = -near - 150
+		label.offset_right = -near
+	label.offset_top = METER_TOP + ORB_ROW / 2.0 - 11
+	label.offset_bottom = METER_TOP + ORB_ROW / 2.0 + 11
+	_meter_labels[player_index] = label
+	_make_room(player_index, ORB_SPACE)
+
+
+func _orb_sprite(sheet: Dictionary, animation: String) -> AnimatedSprite2D:
+	var sprite := AnimatedSprite2D.new()
+	sprite.sprite_frames = sheet.frames
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.scale = Vector2.ONE * ORB_SCALE
+	sprite.play(animation)
+	return sprite
+
+
+## 球數變動時的一下:多一顆是一圈往外散開的殘影,用掉一顆是球縮成一點消失。
+func _orb_puff(player_index: int, at: Vector2, sheet: Dictionary, animation: String, gained: bool) -> void:
+	var ghost := _orb_sprite(sheet, animation)
+	ghost.position = at
+	ghost.modulate.a = 0.85
+	(_orb_rows[player_index] as Control).add_child(ghost)
+	var tween := create_tween().set_parallel()
+	tween.tween_property(ghost, "scale", Vector2.ONE * ORB_SCALE * (1.9 if gained else 0.15), 0.32).set_ease(Tween.EASE_OUT)
+	tween.tween_property(ghost, "modulate:a", 0.0, 0.32)
+	tween.chain().tween_callback(ghost.queue_free)
 
 
 ## 顯示攻擊方的連段數與累計傷害。兩段以上才顯示;連段結束後淡出。

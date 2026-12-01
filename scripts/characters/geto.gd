@@ -244,7 +244,12 @@ func stock() -> int:
 
 
 func meter_info() -> Dictionary:
-	return {"name": "咒靈", "color": CURSE_COLOR, "segments": STOCK_MAX, "text": "咒靈 %d" % _stock}
+	# 介面上是一排咒靈球("orbs");圖沒載到時才退回分成五段的長條
+	return {
+		"name": "咒靈", "color": CURSE_COLOR, "segments": STOCK_MAX, "text": "咒靈 %d" % _stock,
+		"orbs": {"dir": FX_DIR, "full": "orb", "empty": "orb_empty"},
+		"count": _stock, "max": STOCK_MAX, "progress": _stock_clock / STOCK_INTERVAL,
+	}
 
 
 ## 回合進行中每 20 秒多一顆;計量條上看得到下一顆累積到哪裡。
