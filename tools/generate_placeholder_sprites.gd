@@ -174,6 +174,17 @@ const STYLES := [
 		"pants": Color(0.34, 0.28, 0.45), "sash": Color(0, 0, 0, 0),
 		"eye": Color(0.98, 0.85, 0.25), "maw": true, "horns": Color(0.88, 0.85, 0.76),
 	},
+	# 災病咒靈(故事 4-3 的對手):又高又瘦、駝著背的老婆婆模樣。蒼白發青的皮膚、披頭散髮蓋住眼睛、
+	# 下顎兩支往上翹的獠牙、手臂上長滿膿疱,身上一件破爛的暗紅色長袍,打赤腳。
+	{
+		"id": "curse_pox",
+		"skin": Color(0.74, 0.79, 0.7),
+		"hair": Color(0.09, 0.08, 0.12), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.4, 0.14, 0.18), "sleeve": Color(0.74, 0.79, 0.7),
+		"pants": Color(0.66, 0.71, 0.63), "sash": Color(0, 0, 0, 0),
+		"hag_hair": true, "tusks": Color(0.96, 0.94, 0.82), "pox": Color(0.8, 0.2, 0.42),
+		"robe": Color(0.4, 0.14, 0.18), "barefoot": true, "hunched": true,
+	},
 ]
 
 ## 站姿(格鬥架式)。其他姿勢只寫和它不同的關節。
@@ -1020,8 +1031,12 @@ func _draw_figure(p: Dictionary) -> void:
 	_draw_limb(shoulder, p.get("elbow_b"), p.hand_b, sleeve.darkened(1.0 - BACK_SHADE), 3)
 	if not p.get("pocket_b", false):  # 插在口袋裡的手不畫手掌
 		_fill(p.hand_b + Vector2i(-1, -1), Vector2i(3, 3), _skin().darkened(1.0 - BACK_SHADE))
+	if _style.has("pox"):
+		_draw_pox(shoulder, p.get("elbow_b"), p.hand_b, (_style.pox as Color).darkened(1.0 - BACK_SHADE))
+	if _style.get("hag_hair", false):
+		_draw_long_hair(shoulder, p.hip, _style.hair)
 	_draw_limb(p.hip + Vector2i(-1, 0), p.get("knee_b"), p.foot_b, pants.darkened(1.0 - BACK_SHADE), 3)
-	_fill(p.foot_b + Vector2i(-1, -1), Vector2i(4, 2), SHOE)
+	_fill(p.foot_b + Vector2i(-1, -1), Vector2i(4, 2), _foot_color().darkened(1.0 - BACK_SHADE) if _style.get("barefoot", false) else SHOE)
 
 	# 軀幹:背側一條陰影、胸前一條受光,看起來才有厚度
 	var top: Color = _style.top
@@ -1068,8 +1083,10 @@ func _draw_figure(p: Dictionary) -> void:
 
 	# 近側的手腳
 	_draw_limb(p.hip + Vector2i(1, 0), p.get("knee_f"), p.foot_f, pants, 3)
-	_fill(p.foot_f + Vector2i(-1, -1), Vector2i(4, 2), SHOE)
-	_plot(p.foot_f + Vector2i(1, -1), SHOE.lightened(0.3))  # 鞋尖的反光
+	_fill(p.foot_f + Vector2i(-1, -1), Vector2i(4, 2), _foot_color())
+	_plot(p.foot_f + Vector2i(1, -1), _foot_color().lightened(0.3))  # 鞋尖的反光
+	if _style.has("robe"):
+		_draw_robe(p, _style.robe)
 	_draw_limb(shoulder, p.get("elbow_f"), p.hand_f, sleeve, 3)
 	# 近側手臂下緣的陰影
 	_draw_limb(shoulder + Vector2i(0, 1), _below(p.get("elbow_f")), p.hand_f + Vector2i(0, 1), sleeve.darkened(0.22), 1)
@@ -1077,6 +1094,58 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_sword(p.get("elbow_f", shoulder), p.hand_f)
 	if not p.get("pocket_f", false):
 		_fill(p.hand_f + Vector2i(-1, -1), Vector2i(3, 3), _skin())
+	if _style.has("pox"):
+		_draw_pox(shoulder, p.get("elbow_f"), p.hand_f, _style.pox)
+		# 又長又尖的指甲,順著前臂的方向伸出去
+		var reach := Vector2(p.hand_f - (p.get("elbow_f", shoulder) as Vector2i))
+		reach = reach.normalized() if reach.length() > 0.5 else Vector2.RIGHT
+		for nail: Vector2 in [reach * 2.0, reach * 3.0, reach * 2.0 + reach.orthogonal() * 1.4]:
+			_plot(p.hand_f + Vector2i(nail.round()), _style.get("tusks", Color.WHITE))
+
+
+## 腳的顏色:穿鞋的是鞋子的顏色,打赤腳的是膚色。
+func _foot_color() -> Color:
+	return _skin().darkened(0.12) if _style.get("barefoot", false) else SHOE
+
+
+## 垂到腰的亂髮:從後頸順著軀幹的方向披在背後(倒地時跟著攤開,不會插進地面),髮尾參差不齊。
+func _draw_long_hair(shoulder: Vector2i, hip: Vector2i, hair: Color) -> void:
+	var along := Vector2(hip - shoulder)
+	if along.length() < 0.5:
+		along = Vector2.DOWN
+	along = along.normalized()
+	var behind := Vector2(-along.y, along.x)  # 站著的時候是往背後(左)
+	var from := shoulder + Vector2i((behind * 3.0 - along * 3.0).round())
+	var to := shoulder + Vector2i((behind * 5.0 + along * 9.0).round())
+	_draw_line(from, to, hair, 3)
+	_draw_line(shoulder + Vector2i((behind * 1.0 - along * 2.0).round()), shoulder + Vector2i((behind * 2.0 + along * 5.0).round()), hair, 2)
+	for tip: Vector2 in [along * 2.0 + behind * 1.0, along * 3.0 + behind * 2.0, along * 2.0 - behind * 1.0]:
+		_plot(to + Vector2i(tip.round()), hair)
+
+
+## 破爛的長袍下襬:從腰蓋到兩邊的膝蓋,底下露出小腿;下緣缺了幾塊。
+func _draw_robe(p: Dictionary, robe: Color) -> void:
+	for side: String in ["b", "f"]:
+		var foot: Vector2i = p["foot_" + side]
+		var knee: Variant = p.get("knee_" + side)
+		var end: Vector2i = knee if knee != null else Vector2i(((Vector2(p.hip) + Vector2(foot)) / 2.0).round())
+		var color := robe.darkened(0.28) if side == "b" else robe
+		_draw_line(p.hip, end, color, 5)
+		var down := Vector2(end - p.hip)
+		down = down.normalized() if down.length() > 0.5 else Vector2.DOWN
+		var across := Vector2(-down.y, down.x)
+		for tatter: Vector2 in [down * 3.0 + across * 2.0, down * 3.0 - across * 1.0, down * 4.0 + across * 2.0]:
+			_plot(end + Vector2i(tatter.round()), color)
+	# 腰上繫著的繩子
+	_fill(p.hip + Vector2i(-3, -3), Vector2i(7, 1), robe.darkened(0.5))
+
+
+## 手臂上的膿疱:上臂一顆、前臂兩顆。
+func _draw_pox(shoulder: Vector2i, elbow: Variant, hand: Vector2i, color: Color) -> void:
+	var joint: Vector2i = elbow if elbow != null else Vector2i(((Vector2(shoulder) + Vector2(hand)) / 2.0).round())
+	_plot(Vector2i(((Vector2(shoulder) + Vector2(joint)) / 2.0).round()) + Vector2i(0, -1), color)
+	_plot(Vector2i(Vector2(joint).lerp(Vector2(hand), 0.35).round()), color)
+	_plot(Vector2i(Vector2(joint).lerp(Vector2(hand), 0.7).round()) + Vector2i(0, 1), color.lightened(0.25))
 
 
 ## 橫插在腰後的劍鞘:從腰帶往背後斜斜伸出去。with_sword 為 true 時劍還在鞘裡,腰前露出劍柄。
@@ -1236,6 +1305,25 @@ func _draw_head(center: Vector2i) -> void:
 		_plot(center + Vector2i(2, 2), Color(0.62, 0.36, 0.34))
 		_plot(center + Vector2i(2, 3), Color(0.62, 0.36, 0.34))
 		_plot(center + Vector2i(2, 4), Color(0.62, 0.36, 0.34))
+	if _style.has("tusks"):
+		# 咧開的嘴,下顎兩支往上翹的獠牙
+		var tusk: Color = _style.tusks
+		_fill(center + Vector2i(-1, 3), Vector2i(6, 1), Color(0.2, 0.05, 0.1))
+		_fill(center + Vector2i(0, 4), Vector2i(4, 1), Color(0.2, 0.05, 0.1))
+		for point: Vector2i in [Vector2i(1, 3), Vector2i(1, 2), Vector2i(1, 1), Vector2i(4, 3), Vector2i(4, 2), Vector2i(4, 1)]:
+			_plot(center + point, tusk)
+	if _style.has("pox"):
+		_plot(center + Vector2i(3, 1), _style.pox)
+	if _style.get("hag_hair", false):
+		# 披頭散髮:瀏海整片蓋住眼睛,只從髮絲間露出一點紅光;幾綹垂到下巴,頭頂亂翹
+		_fill(center + Vector2i(-4, -2), Vector2i(9, 2), hair)
+		_fill(center + Vector2i(-4, 0), Vector2i(7, 1), hair)
+		_plot(center + Vector2i(3, 0), Color(1.0, 0.3, 0.22))
+		for strand: Vector2i in [Vector2i(-1, 1), Vector2i(-1, 2), Vector2i(-2, 1), Vector2i(-2, 2), Vector2i(-2, 3), Vector2i(-2, 4),
+				Vector2i(-4, 1), Vector2i(-4, 2), Vector2i(-4, 3), Vector2i(-5, 3), Vector2i(-5, 4), Vector2i(-3, 4),
+				Vector2i(-3, -6), Vector2i(-1, -7), Vector2i(0, -6), Vector2i(2, -6), Vector2i(3, -7), Vector2i(-5, -5), Vector2i(-6, -6),
+				Vector2i(-6, -3), Vector2i(-6, -1), Vector2i(4, 0), Vector2i(5, -2)]:
+			_plot(center + strand, hair)
 
 
 func _draw_limb(from: Vector2i, joint: Variant, to: Vector2i, color: Color, thickness: int) -> void:

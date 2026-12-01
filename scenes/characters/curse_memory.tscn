@@ -6,4 +6,4 @@
 [node name="Fighter" instance=ExtResource("1_base")]
 script = ExtResource("2_script")
 max_health = 2400
-sprite_dir = "res://assets/characters/curse"
+sprite_dir = "res://assets/characters/curse_pox"

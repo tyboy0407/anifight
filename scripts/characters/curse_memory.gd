@@ -1,11 +1,13 @@
 class_name CurseMemoryFighter
 extends Fighter
-## 追憶咒靈(只在故事模式出現的對手):會讓人想起不好的回憶。用低級咒靈的圖染成蒼白的顏色。
+## 追憶咒靈(只在故事模式出現的對手):會讓人想起不好的回憶。
+## 外型是災病咒靈(assets/characters/curse_pox):又高又瘦、披頭散髮的老婆婆模樣,比一般角色高一個頭。
 ##
 ## 招式一「追憶」(不耗氣,有冷卻):吐出一團黑霧往前飄。被打中的人陷入回憶(Fighter.haunt):
 ##   幾秒內放不出任何招式,畫面變暗,耳邊浮出不想記起的話。防禦或閃開就沒事。
 
-const TINT := Color(0.72, 0.9, 1.2)     # 把灰紫色的咒靈染得蒼白偏藍
+const SIZE := 1.25                      # 比一般角色高
+const HURT_SIZE := Vector2(54, 136)     # 受擊範圍跟著變高
 const FOG_COLOR := Color(0.36, 0.22, 0.6)
 const FOG_CAST := 0.66
 const FOG_RELEASE := 0.42
@@ -33,8 +35,17 @@ var _whisper_index := 0
 
 func _ready() -> void:
 	super()
+	var hurt := $Hurtbox/CollisionShape2D as CollisionShape2D
+	var shape := RectangleShape2D.new()
+	shape.size = HURT_SIZE
+	hurt.shape = shape
+	hurt.position = Vector2(0, -HURT_SIZE.y / 2.0)
 	if _has_sprite:
-		_sprite.self_modulate = TINT
+		_sprite.scale *= SIZE
+	# 頭上的玩家標籤移到變高的頭頂上
+	for child in get_children():
+		if child is Label and (child as Label).text.ends_with("P"):
+			(child as Label).position.y = -BODY_SIZE.y * SIZE - 30.0
 
 
 func _build_moves() -> void:

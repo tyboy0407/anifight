@@ -43,10 +43,10 @@ const CAST := {
 	"curse": {"name": "咒靈", "sprites": "res://assets/characters/curse", "animation": "idle"},
 	"rika": {"name": "里香", "sprites": "res://assets/summons_fx", "animation": "rika", "big": true},
 	"naruto": {"name": "漩渦鳴人", "character": "漩渦鳴人"},
-	# 尾獸型態的鳴人;兩隻特殊的咒靈用低級咒靈的圖染色(tint)、放大(scale)
+	# 尾獸型態的鳴人;巨型咒靈用低級咒靈的圖染色(tint)、放大(scale);追憶咒靈有自己的圖(災病咒靈的模樣)
 	"naruto_fox": {"name": "漩渦鳴人", "sprites": "res://assets/characters/naruto_kyuubi", "animation": "idle"},
 	"giant": {"name": "巨型咒靈", "sprites": "res://assets/characters/curse", "animation": "idle", "scale": 1.5, "tint": Color(1.0, 0.74, 0.76)},
-	"memory": {"name": "追憶咒靈", "sprites": "res://assets/characters/curse", "animation": "idle", "tint": Color(0.72, 0.9, 1.2)},
+	"memory": {"name": "追憶咒靈", "sprites": "res://assets/characters/curse_pox", "animation": "idle", "scale": 1.2},
 }
 
 const CURSE_INFO := {
@@ -72,8 +72,8 @@ const GIANT_CURSE_INFO := {
 const MEMORY_CURSE_INFO := {
 	"name": "追憶咒靈",
 	"scene": "res://scenes/characters/curse_memory.tscn",
-	"sprites": "res://assets/characters/curse",
-	"hair": Color(0.6, 0.72, 0.9),
+	"sprites": "res://assets/characters/curse_pox",
+	"hair": Color(0.4, 0.14, 0.18),
 	"skills": ["追憶", "", ""],
 	"summary": "",
 }
