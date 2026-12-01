@@ -147,6 +147,16 @@ const CHARACTERS: Array[Dictionary] = [
 		"hair": Color(0.09, 0.09, 0.12),
 		"skills": ["蜈蚣咒靈(1格)", "鯊魚咒靈(2格)", "極之番「漩渦」(3格)"],
 		"summary": "氣量上限 5 格\n咒靈:開場 3 顆,每 20 秒 +1\n最多 5 顆,整場延續\n氣多普攻更痛,最多 +30%\n普攻:兩棍、打飛拉回、踢\n蜈蚣(1 顆):定期啃咬\n鯊魚(1 顆):流血與緩速 8 秒\n漩渦(3 顆):咒靈衝擊波\n放完咒力滿盈 30 秒",
+		"forms": [
+			{
+				"name": "夏油傑(青年)",
+				"scene": "res://scenes/characters/geto_young.tscn",
+				"sprites": "res://assets/characters/geto_young",
+				"hair": Color(0.09, 0.09, 0.12),
+				"skills": ["蠕蟲咒靈(1格)", "魟魚咒靈(3格)", "來吧!虹龍(4格)"],
+				"summary": "氣量上限 5 格\n咒靈:開場 3 顆,每 20 秒 +1\n最多 5 顆,整場延續\n氣多普攻更痛,最多 +30%\n普攻:拳踢拳、重拳接飛魚\n蠕蟲(1 顆):範圍,流血 5 秒\n魟魚(1 顆):騎上飛行 10 秒\n跳上、防禦下,普攻射飛魚\n虹龍(1 顆):撕咬後砸落地面",
+			},
+		],
 	},
 ]
 
@@ -180,7 +190,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 6
+const NET_VERSION := 7
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,

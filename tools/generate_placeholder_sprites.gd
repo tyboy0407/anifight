@@ -198,6 +198,16 @@ const STYLES := [
 		"guard_color": Color(0.34, 0.09, 0.12),
 		"moves": "geto",
 	},
+	# 夏油傑(青年):高專時期。深色的高專制服,黑髮在腦後綁成丸子頭、額前垂下一綹瀏海,赤手空拳。
+	# 有自己的出招動作(見 _geto_young_animations)。
+	{
+		"id": "geto_young",
+		"hair": Color(0.09, 0.09, 0.12), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.15, 0.16, 0.28), "sleeve": Color(0.15, 0.16, 0.28),
+		"pants": Color(0.12, 0.13, 0.23), "sash": Color(0, 0, 0, 0),
+		"bun": true, "bangs": true,
+		"moves": "geto_young",
+	},
 ]
 
 ## 站姿(格鬥架式)。其他姿勢只寫和它不同的關節。
@@ -984,6 +994,35 @@ func _geto_animations() -> Array:
 	]
 
 
+## 夏油傑(青年)專用的動作:同名的取代通用動作,其餘的加在後面。
+func _geto_young_animations() -> Array:
+	var generic := {}
+	for animation: Dictionary in _animations():
+		generic[animation.name] = animation.frames
+	# 第四下的重拳:拳頭先拉到身後,整個人往前揮出去;接著手往前一指,叫飛魚咒靈出來
+	var wind := {"head": v(23, 14), "neck": v(23, 20), "hand_f": v(17, 24), "elbow_f": v(22, 27), "hand_b": v(30, 22), "elbow_b": v(26, 25)}
+	var haymaker := {"head": v(30, 14), "neck": v(28, 20), "hip": v(25, 31), "hand_f": v(44, 20), "elbow_f": null,
+		"hand_b": v(20, 26), "elbow_b": v(22, 28), "foot_b": v(14, 46), "knee_b": v(19, 39)}
+	var point := {"head": v(26, 13), "neck": v(25, 19), "hand_f": v(39, 19), "elbow_f": null, "hand_b": v(20, 27), "elbow_b": v(21, 24)}
+	# 站在魟魚背上:身體打直,雙手抱在胸前
+	var ride := {"head": v(24, 12), "neck": v(24, 18), "hip": v(24, 31), "hand_f": v(22, 24), "elbow_f": v(28, 25),
+		"hand_b": v(27, 23), "elbow_b": v(20, 25), "foot_b": v(21, 46), "knee_b": v(22, 39), "foot_f": v(28, 46), "knee_f": v(27, 39)}
+	return [
+		# 普通攻擊:拳(attack1,通用的)、踢、另一隻手的拳、重拳接著指揮飛魚
+		{"name": "attack2", "fps": 12, "loop": false, "frames": generic.attack3},
+		{"name": "attack3", "fps": 12, "loop": false, "frames": generic.attack2},
+		{"name": "attack4", "fps": 10, "loop": false, "frames": [
+			pose(wind),
+			pose(haymaker),
+			pose(haymaker.merged({"hand_f": v(45, 20)}, true)),
+			pose(point),
+			pose(point.merged({"hand_f": v(40, 19)}, true)),
+			pose(point),
+		]},
+		{"name": "ride", "fps": 3, "loop": true, "frames": [pose(ride), pose(ride.merged({"head": v(24, 13), "neck": v(24, 19)}, true))]},
+	]
+
+
 ## 壓低身體、雙手垂在身前的站姿(尾獸爆走):把通用的站立與走路換成這個上半身,腳的動作照舊。
 func _hunch(animations: Array) -> void:
 	var upper := {"head": v(29, 17), "neck": v(27, 22), "hip": v(23, 32),
@@ -1017,6 +1056,7 @@ func _animations_for(style: Dictionary) -> Array:
 		"naruto": extras = _naruto_animations()
 		"yuta": extras = _yuta_animations()
 		"geto": extras = _geto_animations()
+		"geto_young": extras = _geto_young_animations()
 	for extra: Dictionary in extras:
 		var replaced := false
 		for index in animations.size():
