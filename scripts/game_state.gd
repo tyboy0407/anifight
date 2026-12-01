@@ -139,6 +139,15 @@ const CHARACTERS: Array[Dictionary] = [
 		"skills": ["影分身之術(2格)", "螺旋丸(1格)", "鳴人連擊(3格)"],
 		"summary": "氣量上限 5 格\n普攻:拳腳、拳、上踢\n第四下:分身下打接重拳\n影分身:最多兩個,自己出拳\n螺旋丸:有分身變大玉\n鳴人連擊:八個分身圍毆\n瀕死:尾獸爆走 30 秒\n回血 30%,速度傷害 +30%\n招式變爪擊、尾獸螺旋丸\n結束後虛脫,只剩普攻",
 	},
+	{
+		"name": "夏油傑",
+		"series": "jjk",
+		"scene": "res://scenes/characters/geto.tscn",
+		"sprites": "res://assets/characters/geto",
+		"hair": Color(0.09, 0.09, 0.12),
+		"skills": ["蜈蚣咒靈(1格)", "鯊魚咒靈(2格)", "極之番「漩渦」(3格)"],
+		"summary": "氣量上限 5 格\n咒靈:開場 3 顆,每 20 秒 +1\n最多 5 顆,整場延續\n氣多普攻更痛,最多 +30%\n普攻:兩棍、打飛拉回、踢\n蜈蚣(1 顆):定期啃咬\n鯊魚(1 顆):流血與緩速 8 秒\n漩渦(3 顆):咒靈衝擊波\n放完咒力滿盈 30 秒",
+	},
 ]
 
 ## 雙方選到的角色索引。直接執行對戰場景時使用這組預設值。
@@ -171,7 +180,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 5
+const NET_VERSION := 6
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,

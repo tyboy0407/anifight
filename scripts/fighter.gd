@@ -151,6 +151,11 @@ var _energy_seal_time := 0.0
 var _seal_label: Label
 var _break_time := 0.0   # 「破防」狀態還剩幾秒
 var _haunt_time := 0.0   # 「回憶」狀態還剩幾秒(放不出招式)
+var _slow_time := 0.0    # 「緩速」狀態還剩幾秒
+var _slow_scale := 1.0   # 緩速期間移動速度的倍率
+var _bleed_time := 0.0   # 「流血」狀態還剩幾秒
+var _bleed_rate := 0.0   # 流血期間每秒扣掉「當下血量」的比例
+var _bleed_clock := 0.0  # 離下一次扣血還有幾秒
 var _break_scale := 1.0  # 破防期間受到傷害的倍率
 var _sink := 0.0         # 被壓進地面時,圖往下沉幾個像素(只影響顯示)
 var _move: AttackData
@@ -281,6 +286,8 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_energy_seal_time = 0.0
 	_break_time = 0.0
 	_haunt_time = 0.0
+	_slow_time = 0.0
+	_bleed_time = 0.0
 	_scripted_frame = -1
 	_update_seal_label()
 	_set_hitbox(false)
@@ -511,12 +518,12 @@ func _tick_ground() -> void:
 		_set_state(State.GUARD)
 		return
 	var axis := _axis()
-	velocity.x = axis * move_speed()
+	velocity.x = axis * move_speed() * _slow_factor()
 	_set_state(State.MOVE if axis != 0.0 else State.IDLE)
 
 
 func _tick_air() -> void:
-	velocity.x = _axis() * move_speed()
+	velocity.x = _axis() * move_speed() * _slow_factor()
 	if _pressed("attack"):
 		_start_attack(_air_move, -1)
 		return
@@ -1518,6 +1525,61 @@ func haunted() -> bool:
 	return _haunt_time > 0.0
 
 
+## 緩速:這段時間內走路與空中移動的速度變成 scale 倍(衝刺不受影響)。
+func slow(duration: float, scale_factor: float) -> void:
+	if puppet_of != null:
+		puppet_of.slow(duration, scale_factor)
+		return
+	if state == State.KO:
+		return
+	_slow_time = maxf(_slow_time, duration)
+	_slow_scale = scale_factor
+	_show_status_label()
+
+
+func slowed() -> bool:
+	return _slow_time > 0.0
+
+
+func _slow_factor() -> float:
+	return _slow_scale if slowed() else 1.0
+
+
+## 流血:這段時間內每秒扣掉「當下血量」的 rate(0.005 就是 0.5%);不會把人扣到倒下。
+func bleed(duration: float, rate: float) -> void:
+	if puppet_of != null:
+		puppet_of.bleed(duration, rate)
+		return
+	if state == State.KO:
+		return
+	if not bleeding():
+		_bleed_clock = 1.0
+	_bleed_time = maxf(_bleed_time, duration)
+	_bleed_rate = rate
+	_show_status_label()
+
+
+func bleeding() -> bool:
+	return _bleed_time > 0.0
+
+
+## 流血每秒扣一次血,並滴下幾滴血。
+func _tick_bleed(delta: float) -> void:
+	_bleed_clock -= delta
+	if _bleed_clock > 0.0:
+		return
+	_bleed_clock += 1.0
+	if state == State.KO or state == State.SCRIPTED:
+		return
+	_set_health(maxi(health - maxi(int(round(health * _bleed_rate)), 1), 1))
+	for i in 3:
+		var drop := _spawn_rect(Vector2(4, 6), Color(0.75, 0.08, 0.12, 0.95), global_position + Vector2(randf_range(-16.0, 16.0), -BODY_SIZE.y * randf_range(0.35, 0.7)), 2)
+		var tween := drop.create_tween()
+		tween.tween_property(drop, "position:y", drop.position.y + randf_range(26.0, 44.0), 0.35)
+		tween.parallel().tween_property(drop, "modulate:a", 0.0, 0.35)
+		tween.tween_callback(drop.queue_free)
+
+
 ## 頭上那一行狀態文字(氣閉、破防):第一次用到才建立。
 func _show_status_label() -> void:
 	if _seal_label == null:
@@ -1540,11 +1602,15 @@ func energy_sealed() -> bool:
 
 
 func _tick_energy_seal(delta: float) -> void:
-	if _energy_seal_time <= 0.0 and _break_time <= 0.0 and _haunt_time <= 0.0:
+	if _energy_seal_time <= 0.0 and _break_time <= 0.0 and _haunt_time <= 0.0 and _slow_time <= 0.0 and _bleed_time <= 0.0:
 		return
 	_energy_seal_time = maxf(_energy_seal_time - delta, 0.0)
 	_break_time = maxf(_break_time - delta, 0.0)
 	_haunt_time = maxf(_haunt_time - delta, 0.0)
+	_slow_time = maxf(_slow_time - delta, 0.0)
+	if _bleed_time > 0.0:
+		_bleed_time = maxf(_bleed_time - delta, 0.0)
+		_tick_bleed(delta)
 	_update_seal_label()
 
 
@@ -1558,6 +1624,10 @@ func _update_seal_label() -> void:
 		parts.append("破防 %d" % ceili(_break_time))
 	if haunted():
 		parts.append("回憶 %d" % ceili(_haunt_time))
+	if bleeding():
+		parts.append("流血 %d" % ceili(_bleed_time))
+	if slowed():
+		parts.append("緩速 %d" % ceili(_slow_time))
 	_seal_label.text = "  ".join(parts)
 
 

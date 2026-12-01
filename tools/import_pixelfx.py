@@ -9,6 +9,7 @@ pixelfx(https://github.com/patch-gg/pixelfx,MIT 授權)是一套用程式畫的�
     assets/domain_void_fx/、assets/domain_shrine_fx/   領域展開的背景(無量空處、伏魔御廚子)
     assets/naruto_fx/    火影忍者系列角色的特效(苦無、螺旋丸、飛雷神印記、影分身的白煙)
     assets/sasuke_fx/    宇智波佐助的特效(千鳥、雷槍、豪火球、燃燒、麒麟、麻痺)
+    assets/geto_fx/      夏油傑的咒靈(蜈蚣、鯊魚、漩渦、咒靈衝擊波)
 
     python tools/import_pixelfx.py            # 全部重做
     python tools/import_pixelfx.py --only summons_fx,domain_void_fx   # 只重做其中幾組
@@ -188,6 +189,20 @@ SASUKE = {
     "snake_wrap": dict(id="anifight/snakes", opts={"mode": "wrap"}, anchor=(92, 26), loop=True),
 }
 
+# 夏油傑的咒靈,都是自己寫的(tools/pixelfx_custom/),朝右
+GETO = {
+    # 蜈蚣型咒靈:在地上爬(循環)、抬頭往前咬(一次)。原點在腳底中央
+    "centipede": dict(id="anifight/centipede", loop=True),
+    "centipede_bite": dict(id="anifight/centipede", opts={"mode": "bite"}, max_frames=7, speed=1.15),
+    # 鯊魚型咒靈:地上的一攤黑水(循環),以及鯊魚從水裡躍起咬合再沉回去(一次,躍起後 0.34 秒咬合)。原點在水面中央
+    "puddle": dict(id="anifight/curse-shark", opts={"mode": "pool"}, stride=2, loop=True),
+    "shark": dict(id="anifight/curse-shark"),
+    # 極之番「漩渦」:身後那團咒靈的漩渦(循環)。對齊點在正中央
+    "vortex": dict(id="anifight/curse-vortex", loop=True),
+    # 射出去的咒靈衝擊波(循環):圖長 424 像素,對齊點在起點;遊戲裡橫向拉到判定的長度
+    "wave": dict(id="anifight/curse-wave", loop=True),
+}
+
 # 輸出資料夾(assets 底下) -> 裡面有哪些動畫、遊戲裡的顯示倍率
 SETS = {
     "effects_fx": dict(effects=EFFECTS, scale=3.0),
@@ -197,6 +212,7 @@ SETS = {
     "domain_shrine_fx": dict(effects=DOMAIN_SHRINE, scale=4.0),
     "naruto_fx": dict(effects=NARUTO, scale=3.0),
     "sasuke_fx": dict(effects=SASUKE, scale=3.0),
+    "geto_fx": dict(effects=GETO, scale=3.0),
 }
 
 

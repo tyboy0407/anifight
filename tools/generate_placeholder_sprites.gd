@@ -185,6 +185,19 @@ const STYLES := [
 		"hag_hair": true, "tusks": Color(0.96, 0.94, 0.82), "pox": Color(0.8, 0.2, 0.42),
 		"robe": Color(0.4, 0.14, 0.18), "barefoot": true, "hunched": true,
 	},
+	# 夏油傑:黑色長髮在腦後綁成丸子頭、額前垂下一綹瀏海,黑色的僧袍斜披著金色的袈裟,
+	# 手上拿著紅色的三節棍「游雲」。有自己的出招動作(見 _geto_animations)。
+	{
+		"id": "geto",
+		"hair": Color(0.09, 0.09, 0.12), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.14, 0.14, 0.18), "sleeve": Color(0.14, 0.14, 0.18),
+		"pants": Color(0.11, 0.11, 0.15), "sash": Color(0, 0, 0, 0),
+		"long_hair": true, "bun": true, "bangs": true,
+		"robe": Color(0.14, 0.14, 0.18), "kesa": Color(0.8, 0.68, 0.3),
+		"sword": true, "staff": true, "blade_length": 15, "blade_width": 2, "blade_color": Color(0.82, 0.2, 0.22),
+		"guard_color": Color(0.34, 0.09, 0.12),
+		"moves": "geto",
+	},
 ]
 
 ## 站姿(格鬥架式)。其他姿勢只寫和它不同的關節。
@@ -936,6 +949,41 @@ func _yuta_animations() -> Array:
 	]
 
 
+## 夏油傑專用的動作:同名的取代通用動作,其餘的加在後面。游雲一直拿在近側的手上,順著前臂的方向伸出去。
+func _geto_animations() -> Array:
+	var generic := {}
+	for animation: Dictionary in _animations():
+		generic[animation.name] = animation.frames
+	# 前兩下:由上往下、再反手由下往上各揮一棍
+	var swing_down := {"head": v(27, 13), "neck": v(26, 19), "hand_f": v(39, 26), "elbow_f": null}
+	var swing_up := {"head": v(28, 13), "neck": v(27, 19), "hip": v(25, 31), "hand_f": v(39, 16), "elbow_f": null}
+	# 第三下:把游雲甩出去打飛對手,再整個人往後一扯把人拉回來
+	var fling := {"head": v(29, 14), "neck": v(27, 20), "hip": v(25, 31), "hand_f": v(32, 21), "elbow_f": null,
+		"hand_b": v(18, 26), "elbow_b": null, "foot_b": v(14, 46), "knee_b": v(19, 39)}
+	var yank := {"head": v(21, 14), "neck": v(22, 20), "hip": v(23, 31), "hand_f": v(27, 25), "elbow_f": v(21, 27),
+		"hand_b": v(29, 21), "elbow_b": v(25, 25), "foot_f": v(32, 46), "knee_f": v(29, 39)}
+	return [
+		{"name": "attack1", "fps": 12, "loop": false, "frames": [
+			pose({"neck": v(25, 19), "hand_f": v(29, 11), "elbow_f": v(27, 18)}),
+			pose(swing_down),
+			pose({"hand_f": v(34, 29), "elbow_f": v(30, 26)}),
+		]},
+		{"name": "attack2", "fps": 12, "loop": false, "frames": [
+			pose({"neck": v(25, 19), "hand_f": v(28, 31), "elbow_f": v(24, 27)}),
+			pose(swing_up),
+			pose({"hand_f": v(33, 14), "elbow_f": v(30, 20)}),
+		]},
+		{"name": "attack3", "fps": 10, "loop": false, "frames": [
+			pose({"neck": v(24, 19), "hand_f": v(20, 22), "elbow_f": v(24, 25)}),
+			pose(fling),
+			pose(fling.merged({"hand_f": v(33, 22)}, true)),
+			pose(yank),
+			pose(yank.merged({"hand_f": v(26, 25)}, true)),
+		]},
+		{"name": "attack4", "fps": 12, "loop": false, "frames": generic.attack3},
+	]
+
+
 ## 壓低身體、雙手垂在身前的站姿(尾獸爆走):把通用的站立與走路換成這個上半身,腳的動作照舊。
 func _hunch(animations: Array) -> void:
 	var upper := {"head": v(29, 17), "neck": v(27, 22), "hip": v(23, 32),
@@ -968,6 +1016,7 @@ func _animations_for(style: Dictionary) -> Array:
 		"kakashi": extras = _kakashi_animations()
 		"naruto": extras = _naruto_animations()
 		"yuta": extras = _yuta_animations()
+		"geto": extras = _geto_animations()
 	for extra: Dictionary in extras:
 		var replaced := false
 		for index in animations.size():
@@ -1033,7 +1082,7 @@ func _draw_figure(p: Dictionary) -> void:
 		_fill(p.hand_b + Vector2i(-1, -1), Vector2i(3, 3), _skin().darkened(1.0 - BACK_SHADE))
 	if _style.has("pox"):
 		_draw_pox(shoulder, p.get("elbow_b"), p.hand_b, (_style.pox as Color).darkened(1.0 - BACK_SHADE))
-	if _style.get("hag_hair", false):
+	if _style.get("hag_hair", false) or _style.get("long_hair", false):
 		_draw_long_hair(shoulder, p.hip, _style.hair)
 	_draw_limb(p.hip + Vector2i(-1, 0), p.get("knee_b"), p.foot_b, pants.darkened(1.0 - BACK_SHADE), 3)
 	_fill(p.foot_b + Vector2i(-1, -1), Vector2i(4, 2), _foot_color().darkened(1.0 - BACK_SHADE) if _style.get("barefoot", false) else SHOE)
@@ -1057,6 +1106,10 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_line(shoulder + Vector2i(1, 1), p.hip + Vector2i(1, -3), _style.vest, 2)
 	else:
 		_draw_line(shoulder + Vector2i(2, 1), p.hip + Vector2i(2, -3), top.lightened(0.16), 1)
+	if _style.has("kesa"):
+		# 袈裟:從近側的肩膀斜披到另一側的腰
+		_draw_line(shoulder + Vector2i(2, 0), p.hip + Vector2i(-2, -3), _style.kesa, 2)
+		_plot(shoulder + Vector2i(3, 1), (_style.kesa as Color).lightened(0.25))
 	var sash: Color = _style.sash
 	if sash.a > 0.0:
 		_fill(p.hip + Vector2i(-3, -3), Vector2i(7, 2), sash)
@@ -1196,6 +1249,15 @@ func _draw_sword(arm_from: Vector2i, hand: Vector2i) -> void:
 	if direction.length() < 0.5:
 		direction = Vector2.RIGHT
 	direction = direction.normalized()
+	if _style.get("staff", false):
+		# 三節棍:握著中間那一節,三節之間用深色的環扣連著;後面那一節往手肘的方向垂
+		var wood: Color = _style.get("blade_color", Color(0.8, 0.2, 0.2))
+		var ring: Color = _style.get("guard_color", Color(0.3, 0.1, 0.1))
+		for segment: Array in [[-6.0, -2.0], [-1.0, 4.0], [5.0, 10.0], [11.0, 16.0]]:
+			_draw_line(hand + Vector2i((direction * float(segment[0])).round()), hand + Vector2i((direction * float(segment[1])).round()), wood, 2)
+		for joint: float in [4.5, 10.5]:
+			_plot(hand + Vector2i((direction * joint).round()), ring)
+		return
 	var tip := hand + Vector2i((direction * float(_style.get("blade_length", 13))).round())
 	_draw_line(hand, tip, _style.get("blade_color", Color(0.86, 0.92, 0.98)), _style.get("blade_width", 2))
 	# 護手
@@ -1241,6 +1303,11 @@ func _draw_head(center: Vector2i) -> void:
 		_fill(center + Vector2i(0, -1), Vector2i(1, 5), hair)
 		_fill(center + Vector2i(-5, 3), Vector2i(2, 2), hair)
 		_plot(center + Vector2i(-6, -2), hair)
+	if _style.get("bun", false):
+		# 腦後綁起來的丸子頭
+		_fill(center + Vector2i(-6, -7), Vector2i(3, 3), hair)
+		_plot(center + Vector2i(-5, -8), hair)
+		_plot(center + Vector2i(-5, -6), hair.lightened(0.18))
 	if _style.has("headband"):
 		# 護額:額頭上一條布,正面一塊金屬片;瀏海蓋在它下緣
 		_fill(center + Vector2i(-4, -3), Vector2i(9, 1), _style.headband)
