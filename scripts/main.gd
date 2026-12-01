@@ -281,7 +281,7 @@ func _story_skill_hint() -> String:
 			parts.append("%s %s" % [keys[key], skills[index]])
 		index += 1
 	if parts.size() == 1:
-		parts.append("還沒有領悟招式,先用刀和大招(I)戰鬥")
+		parts.append("現在沒有招式可以用,先用普攻和大招(I)戰鬥")
 	return "  ".join(parts)
 
 

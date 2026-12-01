@@ -127,6 +127,8 @@ var _pad := 0         # 這一格按著哪些鍵
 var _pad_before := 0  # 上一格按著哪些鍵
 ## 是否接受「方向 + 按鍵」的組合招式(鍵盤)。觸控操作時關閉,改用專用按鈕。
 var direction_combos: bool = true
+## 整個人的染色(故事裡用同一套圖的另一個人);一般對戰是白色,也就是不染。
+var look_tint := Color.WHITE
 ## 造成傷害的倍率、累積氣量的倍率。故事模式的成長與敵人強度用(見 apply_story);一般對戰都是 1。
 var damage_scale := 1.0
 var energy_gain_scale := 1.0
@@ -261,7 +263,9 @@ func new_match() -> void:
 
 ## 故事模式:套用這一場的設定(生命、傷害、氣量累積的倍率)。進場後、第一回合開始前呼叫一次。
 ## 有「隨劇情解鎖的招式」的角色覆寫這裡,讀 setup.abilities(已經領悟的能力)。
+## setup.tint 是把整個人染成某個顏色(用同一套圖的另一個人,例如銀幕上的影子)。
 func apply_story(setup: Dictionary) -> void:
+	look_tint = setup.get("tint", Color.WHITE)
 	max_health = int(round(max_health * float(setup.get("health", 1.0))))
 	damage_scale = float(setup.get("damage", 1.0))
 	energy_gain_scale = float(setup.get("energy", 1.0))
@@ -2046,7 +2050,7 @@ func _update_sprite() -> void:
 		State.BURST: tint = Color(1.6, 1.6, 1.0)
 		State.STUNNED: tint = Color(0.75, 0.55, 1.0)
 		State.KO: tint = Color(0.55, 0.55, 0.55)
-	_sprite.modulate = tint
+	_sprite.modulate = tint * look_tint
 
 
 func _update_visual() -> void:

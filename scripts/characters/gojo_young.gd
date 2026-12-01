@@ -52,6 +52,10 @@ const ORB_THROW_DAMAGE := 430
 
 enum Orb { NONE, PULLING, SWING }
 
+## 故事模式裡術式會失效、再一項一項找回來(見 apply_story);一般對戰是全部都會。
+const STORY_ABILITIES: Array[String] = ["blue_throw", "infinity", "blue_pull"]
+
+var _abilities: Array[String] = STORY_ABILITIES.duplicate()
 var _infinity_time := 0.0
 var _aura: ColorRect
 var _barrier: AnimatedSprite2D  # 無下限的點陣光球;有它就不顯示 _aura
@@ -117,12 +121,36 @@ func _build_moves() -> void:
 	_orb_throw_move.builds_energy = false
 
 
+## 故事模式:只會用還沒失效(已經找回來)的術式。
+func apply_story(setup: Dictionary) -> void:
+	super(setup)
+	if setup.has("abilities"):
+		_abilities.assign(setup.abilities)
+
+
+func _knows(ability: String) -> bool:
+	return _abilities.has(ability)
+
+
+func action_available(key: String) -> bool:
+	match key:
+		"skill": return _knows("blue_throw")
+		"skill2": return _knows("infinity")
+		"super": return _knows("blue_pull")
+	return true
+
+
+## 順轉「蒼」失效的時候放不出來。
+func super_cost() -> int:
+	return super() if _knows("blue_pull") else max_energy + 1
+
+
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_push()
 	_clear_orb()
 	super(spawn_position, spawn_facing)
-	# 被動:每回合開場的無下限(當替身時沒有:不然拷貝他任何一招都會附送一次)
-	_infinity_time = INFINITY_DURATION if puppet_of == null else 0.0
+	# 被動:每回合開場的無下限(當替身時沒有:不然拷貝他任何一招都會附送一次;無下限失效的時候也沒有)
+	_infinity_time = INFINITY_DURATION if puppet_of == null and _knows("infinity") else 0.0
 
 
 func _physics_process(delta: float) -> void:
@@ -136,12 +164,22 @@ func _physics_process(delta: float) -> void:
 
 
 func _try_character_actions() -> bool:
+	if _super_pressed() and not _knows("blue_pull"):
+		# 順轉「蒼」失效:把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
+		_buffer.erase("special")
+		_buffer.erase("super")
+		return false
 	if _skill2_pressed():
+		if not _knows("infinity"):
+			# 無下限失效:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
+			_buffer.erase("skill")
+			_buffer.erase("skill2")
+			return false
 		if _spend_energy(INFINITY_COST):
 			_start_cast(INFINITY_CAST, INFINITY_RELEASE, _release_infinity)
 			return true
 		return false
-	if _skill1_pressed() and _spend_energy(PUSH_COST):
+	if _skill1_pressed() and _knows("blue_throw") and _spend_energy(PUSH_COST):
 		_start_push()
 		return true
 	return false

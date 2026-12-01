@@ -160,7 +160,7 @@ func _build_pick_card(index: int) -> PanelContainer:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 8)
 	card.add_child(box)
-	box.add_child(_portrait(str(entry.character), Vector2(PICK_CARD_SIZE.x - 32, 140)))
+	box.add_child(_portrait(str(entry.id), Vector2(PICK_CARD_SIZE.x - 32, 140)))
 	box.add_child(_label(str(entry.character), 30))
 	var title := _label("《%s》" % entry.title, 24)
 	title.add_theme_color_override("font_color", GOLD)
@@ -251,7 +251,7 @@ func _build_status_panel() -> Control:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
 	box.add_child(top)
-	top.add_child(_portrait(str(_story.character), Vector2(110, 100)))
+	top.add_child(_portrait(_story_id, Vector2(110, 100)))
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -442,13 +442,16 @@ func _build_stage_row(index: int, stage: Dictionary) -> PanelContainer:
 	var title := _label(str(stage.title) if open else "? ? ?", 22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	texts.add_child(title)
-	var foe_text := "對手:%s" % StoryData.foe_info(stage).name
-	if int(stage.get("rounds", 1)) > 1:
-		foe_text += "      頭目戰"
+	var foe_text := "劇情"
+	if not StoryData.story_only(stage):
+		foe_text = "對手:%s" % StoryData.foe_info(stage).name
+		if int(stage.get("rounds", 1)) > 1:
+			foe_text += "      頭目戰"
 	var foe := _label(foe_text if open else "先通過前一關", 14, 0.7)
 	foe.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	texts.add_child(foe)
-	var state := _label("已過關" if index < cleared else ("挑戰 ▶" if open else "未開放"), 18)
+	var go := "觀看 ▶" if StoryData.story_only(stage) else "挑戰 ▶"
+	var state := _label(("已看過" if StoryData.story_only(stage) else "已過關") if index < cleared else (go if open else "未開放"), 18)
 	state.add_theme_color_override("font_color", Color(0.6, 0.9, 0.65) if index < cleared else GOLD)
 	state.custom_minimum_size.x = 84
 	line.add_child(state)
@@ -504,12 +507,17 @@ func _start_stage(index: int) -> void:
 		return
 	Sfx.play("ui_confirm")
 	var stage := _stages[index]
+	var hero := str(stage.get("hero", _story_id))
+	if StoryData.story_only(stage):
+		# 純劇情:看完對話就過關
+		_play_dialogue(stage.get("before", []), _after_fight.bind(index, true), hero)
+		return
 	_play_dialogue(stage.get("before", []), func() -> void:
 		_leaving = true
 		GameState.story_fight = StoryData.fight_setup(_story_id, index, _progress)
 		GameState.story_result = ""
 		Sfx.play("ui_start")
-		get_tree().change_scene_to_file(GameState.FIGHT_SCENE))
+		get_tree().change_scene_to_file(GameState.FIGHT_SCENE), hero)
 
 
 ## 對戰打完回到這裡。贏了:存檔、播結尾對話(第一次過關才播)、結算。
@@ -534,12 +542,13 @@ func _after_fight(index: int, won: bool) -> void:
 	}
 	_show_hub(index + 1 if first else index)
 	if first:
-		_play_dialogue(stage.get("after", []), _show_reward.bind(summary))
+		_play_dialogue(stage.get("after", []), _show_reward.bind(summary), str(stage.get("hero", _story_id)))
 	else:
 		_show_reward(summary)
 
 
-func _play_dialogue(lines: Array, then: Callable) -> void:
+## hero 是對話裡站在左邊的人(CAST 的 id);不給就是這篇故事的主角。
+func _play_dialogue(lines: Array, then: Callable, hero: String = "") -> void:
 	if lines.is_empty():
 		then.call()
 		return
@@ -548,7 +557,7 @@ func _play_dialogue(lines: Array, then: Callable) -> void:
 	dialogue.finished.connect(func() -> void:
 		_set_overlay(null)
 		then.call())
-	dialogue.play(lines, _story_id)
+	dialogue.play(lines, hero if not hero.is_empty() else _story_id)
 
 
 ## 過關的結算:經驗值、升級、新能力。
@@ -700,15 +709,12 @@ func _toast(text: String) -> void:
 		_toast_label.text = ""
 
 
-## 角色的待機動畫,腳踩在 area 的底邊中央。
-func _portrait(character_name: String, area: Vector2) -> Control:
+## 某一篇故事主角的待機動畫(照故事指定的型態),腳踩在 area 的底邊中央。
+func _portrait(story_id: String, area: Vector2) -> Control:
 	var holder := Control.new()
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.custom_minimum_size = area
-	var index := GameState.find_character(character_name)
-	if index < 0:
-		return holder
-	var loaded := SpriteSheetLoader.load_character(GameState.CHARACTERS[index].get("sprites", ""))
+	var loaded := SpriteSheetLoader.load_character(StoryData.hero_info(story_id).get("sprites", ""))
 	if loaded.is_empty():
 		return holder
 	var canvas: Vector2 = loaded.canvas

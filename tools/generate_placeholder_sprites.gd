@@ -208,6 +208,39 @@ const STYLES := [
 		"bun": true, "bangs": true,
 		"moves": "geto_young",
 	},
+	# 夜蛾正道(只在故事的對話裡出現):黑色短髮、墨鏡、一身深色的高專教師制服。
+	{
+		"id": "yaga",
+		"hair": Color(0.1, 0.09, 0.1), "spiky": true, "blindfold": true, "marks": false,
+		"top": Color(0.11, 0.11, 0.15), "sleeve": Color(0.11, 0.11, 0.15),
+		"pants": Color(0.1, 0.1, 0.13), "sash": Color(0, 0, 0, 0),
+	},
+	# 自來也:又長又刺的白髮、護額、灰綠色的衣服外面罩一件紅色的外衣。仙人模式多了臉上的隈取和黃色的眼睛。
+	{
+		"id": "jiraiya",
+		"hair": Color(0.94, 0.94, 0.9), "spiky": true, "blindfold": false, "marks": false,
+		"top": Color(0.42, 0.5, 0.4), "sleeve": Color(0.42, 0.5, 0.4),
+		"pants": Color(0.36, 0.44, 0.35), "sash": Color(0, 0, 0, 0),
+		"long_hair": true, "tall_hair": true, "headband": Color(0.74, 0.75, 0.8), "yoke": Color(0.76, 0.16, 0.14),
+	},
+	{
+		"id": "jiraiya_sage",
+		"hair": Color(0.94, 0.94, 0.9), "spiky": true, "blindfold": false, "marks": true,
+		"top": Color(0.42, 0.5, 0.4), "sleeve": Color(0.42, 0.5, 0.4),
+		"pants": Color(0.36, 0.44, 0.35), "sash": Color(0, 0, 0, 0),
+		"long_hair": true, "tall_hair": true, "headband": Color(0.74, 0.75, 0.8), "yoke": Color(0.76, 0.16, 0.14),
+		"eye": Color(1.0, 0.82, 0.2),
+	},
+	# 芙莉蓮(目前只在故事的對話裡出現):銀白色的長髮、綠色的眼睛、白色的長袍,手上一根法杖。
+	{
+		"id": "frieren",
+		"hair": Color(0.9, 0.92, 0.96), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.94, 0.94, 0.9), "sleeve": Color(0.94, 0.94, 0.9),
+		"pants": Color(0.2, 0.2, 0.26), "sash": Color(0, 0, 0, 0),
+		"long_hair": true, "bangs": true, "robe": Color(0.94, 0.94, 0.9), "eye": Color(0.3, 0.78, 0.62),
+		"sword": true, "staff": true, "blade_length": 16, "blade_width": 2, "blade_color": Color(0.72, 0.56, 0.3),
+		"guard_color": Color(0.8, 0.22, 0.26),
+	},
 ]
 
 ## 站姿(格鬥架式)。其他姿勢只寫和它不同的關節。

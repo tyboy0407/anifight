@@ -3,7 +3,8 @@ extends RefCounted
 ## 故事模式的內容與規則:有哪些故事、每一章每一關的對話與對手,以及主角怎麼成長。
 ## 進度(打到第幾關、等級、配點)存在 StorySave;畫面在 story.gd。
 ##
-## 新增一篇故事:在 STORIES 加一筆。一篇故事的主角是一位角色,章節(chapters)裡是一關一關的 stages:
+## 新增一篇故事:在 STORIES 加一筆。一篇故事的主角是一位角色(character;form 是他的第幾個型態,不寫就是原本的樣子),
+## 章節(chapters)裡是一關一關的 stages:
 ##   id / title    關卡編號與標題
 ##   foe           對手。{"character": 角色名字, "form": 型態編號}(名單裡的角色),
 ##                 或 {"info": {...}}(只在故事裡出現的對手,格式同 GameState.CHARACTERS 的一筆)
@@ -17,6 +18,10 @@ extends RefCounted
 ##   tip               對戰開場顯示的一行提示
 ##   before / after    開打前、打贏後的對話。每一句是 [誰, 內容] 或 [誰, 內容, 顯示的名字];
 ##                     「誰」是 CAST 的 id,空字串是旁白。
+##   abilities         這一關主角能用的能力(abilities 裡的 id)。不寫就是「到目前為止領悟的」;
+##                     寫了就照寫的(例如 [] 是這一關什麼招式都放不出來)。
+##   story_only        true 的話這一關沒有對戰:看完 before 的對話就過關(不用寫 foe)。
+##   hero              這一關對話裡站在左邊的人(CAST 的 id)。不寫就是這篇故事的主角(CAST 裡和故事 id 同名的那一位)。
 ## 還沒做好的章節寫在 coming,故事畫面上會顯示成「製作中」;整篇都做完了就不寫 coming。
 
 const MAX_LEVEL := 30
@@ -47,6 +52,16 @@ const CAST := {
 	"naruto_fox": {"name": "漩渦鳴人", "sprites": "res://assets/characters/naruto_kyuubi", "animation": "idle"},
 	"giant": {"name": "巨型咒靈", "sprites": "res://assets/characters/curse", "animation": "idle", "scale": 1.5, "tint": Color(1.0, 0.74, 0.76)},
 	"memory": {"name": "追憶咒靈", "sprites": "res://assets/characters/curse_pox", "animation": "idle", "scale": 1.2},
+	# 五條悟《墮落》:高專時期的五條與夏油、夜蛾老師、自來也(平常與仙人模式)、芙莉蓮,
+	# 以及銀幕上的五條(同一套圖染成銀幕的冷色)、放映咒靈(災病咒靈的圖染色)
+	"gojo_young": {"name": "五條悟", "sprites": "res://assets/characters/gojo_young", "animation": "idle"},
+	"geto": {"name": "夏油傑", "sprites": "res://assets/characters/geto_young", "animation": "idle"},
+	"yaga": {"name": "夜蛾正道", "sprites": "res://assets/characters/yaga", "animation": "idle"},
+	"jiraiya": {"name": "自來也", "sprites": "res://assets/characters/jiraiya", "animation": "idle"},
+	"jiraiya_sage": {"name": "自來也", "sprites": "res://assets/characters/jiraiya_sage", "animation": "idle"},
+	"frieren": {"name": "芙莉蓮", "sprites": "res://assets/characters/frieren", "animation": "idle"},
+	"film_gojo": {"name": "銀幕上的五條悟", "sprites": "res://assets/characters/gojo_young", "animation": "idle", "tint": FILM_TINT},
+	"projector": {"name": "放映咒靈", "sprites": "res://assets/characters/curse_pox", "animation": "idle", "scale": 1.2, "tint": FILM_TINT},
 }
 
 const CURSE_INFO := {
@@ -75,6 +90,49 @@ const MEMORY_CURSE_INFO := {
 	"sprites": "res://assets/characters/curse_pox",
 	"hair": Color(0.4, 0.14, 0.18),
 	"skills": ["追憶", "", ""],
+	"summary": "",
+}
+
+## 銀幕裡的東西共用的冷色調(對話的圖與對戰裡的人都染成這個顏色)。
+const FILM_TINT := Color(0.62, 0.68, 0.9)
+
+## 放映咒靈:追憶咒靈換了名字(一樣會吐讓人招式放不出來的黑霧)。
+const PROJECTOR_CURSE_INFO := {
+	"name": "放映咒靈",
+	"scene": "res://scenes/characters/curse_memory.tscn",
+	"sprites": "res://assets/characters/curse_pox",
+	"hair": Color(0.3, 0.32, 0.5),
+	"skills": ["追憶", "", ""],
+	"summary": "",
+}
+
+## 銀幕上的五條悟:和青年五條悟一模一樣,術式全部都能用(對戰時整個人染成 FILM_TINT)。
+const FILM_GOJO_INFO := {
+	"name": "銀幕上的五條悟",
+	"scene": "res://scenes/characters/gojo_young.tscn",
+	"sprites": "res://assets/characters/gojo_young",
+	"hair": Color(0.6, 0.66, 0.88),
+	"skills": ["蒼放", "無下限", "順轉「蒼」"],
+	"summary": "",
+}
+
+## 自來也:目前只在故事裡當對手(scripts/characters/jiraiya.gd,招式是暫定的)。
+## 仙人模式的那一場另外在 foe_setup 給 {"sage": true}。
+const JIRAIYA_INFO := {
+	"name": "自來也",
+	"scene": "res://scenes/characters/jiraiya.tscn",
+	"sprites": "res://assets/characters/jiraiya",
+	"hair": Color(0.94, 0.94, 0.9),
+	"skills": ["火遁・炎彈", "螺旋丸", ""],
+	"summary": "",
+}
+
+const JIRAIYA_SAGE_INFO := {
+	"name": "自來也(仙人模式)",
+	"scene": "res://scenes/characters/jiraiya.tscn",
+	"sprites": "res://assets/characters/jiraiya_sage",
+	"hair": Color(0.94, 0.94, 0.9),
+	"skills": ["火遁・炎彈", "螺旋丸", "超大玉螺旋丸"],
 	"summary": "",
 }
 
@@ -476,6 +534,360 @@ const STORIES: Array[Dictionary] = [
 			},
 		],
 	},
+	{
+		"id": "gojo_young",
+		"character": "五條悟",
+		"form": 1,  # 青年五條悟(高專時期)
+		"title": "墮落",
+		"tagline": "什麼都看得見的眼睛,看不見站在旁邊的人。",
+		# 被吸進銀幕之後術式全部失效,再一項一項找回來。key 是對戰時的按鍵提示。
+		"abilities": [
+			{"id": "blue_throw", "name": "蒼放", "key": "招式一", "note": "找回來的術式:閃到對手背後,甩出蒼球"},
+			{"id": "infinity", "name": "無下限", "key": "招式二", "note": "找回來的術式:10 秒內攻擊碰不到你,每回合開場也有 10 秒"},
+			{"id": "blue_pull", "name": "順轉「蒼」", "key": "大招", "note": "找回來的術式:把對手吸進蒼球,再整個甩出去"},
+		],
+		"passive": "術式失效:序章到 1-1 三招都能用;被吸進銀幕之後全部失效,要一項一項找回來",
+		"chapters": [
+			{
+				"title": "序章　最強的兩人",
+				"stages": [
+					{
+						"id": "序-1", "title": "例行公事",
+						"foe": {"info": CURSE_INFO},
+						"health": 0.6, "damage": 0.8, "think": 1.8, "idle": 0.35,
+						"abilities": ["blue_throw", "infinity", "blue_pull"],
+						"exp": 80,
+						"tip": "術式都能用:招式一蒼放、招式二無下限、大招順轉「蒼」",
+						"before": [
+							["", "二〇〇七年,夏。東京都立咒術高等專門學校。"],
+							["yaga", "郊外的廢棄電影院,一個月內七個人進去之後沒有出來。窗的報告是二級上下,但殘穢的樣子不對勁。悟、傑,你們兩個去。"],
+							["gojo_young", "欸——二級?夜蛾老師,這種的叫一年級去就好了吧。我現在可是最強耶。"],
+							["yaga", "「我們」。你上次說的是「我們是最強的」。"],
+							["gojo_young", "有差嗎?"],
+							["geto", "……[慢了半拍,笑]沒差。走吧,悟。"],
+							["", "往電影院的路上,五條悟一路講個不停。新開的可麗餅店、昨天的格鬥遊戲、蒼的新用法。"],
+							["gojo_young", "——所以我就想,把收斂的點丟到對方背後,人不就自己飛過來了嗎?天才吧?傑,你有在聽嗎?"],
+							["geto", "有。可麗餅,格鬥遊戲,蒼。……[笑]你今天話特別多。"],
+							["gojo_young", "是你今天話特別少。"],
+							["", "生鏽的售票口後面,有什麼東西在黑暗裡咀嚼著。"],
+							["curse", "票……票……給我……票……"],
+							["gojo_young", "來了來了。傑,這隻我的,你在旁邊看我的新招。"],
+						],
+						"after": [
+							["gojo_young", "完~全不夠看。看到了嗎,剛才那一下?"],
+							["geto", "看到了。很漂亮。"],
+							["gojo_young", "就這樣?以前你會說「太招搖了」「咒力浪費太多」,然後我們一路吵到任務結束。"],
+							["geto", "……是嗎。[笑]那,太招搖了。"],
+							["", "那個笑,比五條悟記憶裡的慢了半拍。但他已經轉身往裡走了。"],
+							["gojo_young", "這才對嘛。走,裡面還有一隻大的。"],
+						],
+					},
+					{
+						"id": "序-2", "title": "慢半拍",
+						"foe": {"info": GIANT_CURSE_INFO},
+						"health": 0.9, "damage": 0.9, "think": 1.6, "idle": 0.3,
+						"abilities": ["blue_throw", "infinity", "blue_pull"],
+						"exp": 100,
+						"tip": "巨型咒靈動作慢、打得重,看準震地之後的空檔",
+						"before": [
+							["", "大廳。爆米花機倒在地上,紅地毯吸飽了不知道是什麼的水。"],
+							["geto", "殘穢有兩種。一種是咒靈的,另一種……像是從很遠的地方漏進來的。"],
+							["gojo_young", "六眼也看到了。跟平常的咒力長得不一樣,顏色很怪。[聳肩]管它的,打完就知道了。"],
+							["geto", "悟。你最近,任務都是一個人去的吧。"],
+							["gojo_young", "嗯?對啊,反正一個人就夠了。你也是吧,一級以上的都分開派了。"],
+							["geto", "……也是。"],
+							["", "天花板的陰影垂了下來,壓出一張巨大的臉。"],
+							["giant", "散……場……了……"],
+							["gojo_young", "這隻夠大,拿來給你收正好。等我一下,馬上打到剩一口氣。"],
+						],
+						"after": [
+							["", "巨大的身軀倒下。夏油傑伸出手,咒靈被捲成一顆漆黑的球,落進掌心。"],
+							["gojo_young", "每次看都覺得很方便耶,吞下去就變成自己的。那個,什麼味道啊?"],
+							["geto", "……"],
+							["geto", "[把咒靈球吞下去]沒什麼味道。"],
+							["gojo_young", "是喔。我還以為會像喉糖之類的。"],
+							["", "(像擦過嘔吐物的抹布。——這句話,夏油傑從來沒有對任何人說過。)"],
+							["geto", "[慢了半拍,笑]走吧。放映廳在最裡面。"],
+						],
+					},
+				],
+			},
+			{
+				"title": "第一章　沒有片尾的電影",
+				"stages": [
+					{
+						"id": "1-1", "title": "帳",
+						"foe": {"info": PROJECTOR_CURSE_INFO},
+						"health": 1, "damage": 0.9, "think": 1.4, "idle": 0.2,
+						"abilities": ["blue_throw", "infinity", "blue_pull"],
+						"exp": 130,
+						"tip": "被黑霧罩住的時候招式放不出來,先用普攻撐過去",
+						"before": [
+							["", "第七放映廳。座椅整整齊齊,沒有灰塵,像剛剛才散場。"],
+							["gojo_young", "奇怪。失蹤的七個人,殘穢全部停在這一排座位上。不是被吃掉,是「坐下來」之後就沒了。"],
+							["geto", "悟,頭上。"],
+							["", "漆黑的帷幕從天花板降下,把整座放映廳和外面切開。"],
+							["gojo_young", "帳?不是我們放的,也不是咒靈放的——這個帳是從「裡面」降下來的。"],
+							["", "銀幕亮了。沒有片名,沒有聲音,只有放映機喀啦喀啦地轉。"],
+							["projector", "請……入座……電影……還沒……演完……"],
+							["geto", "這隻我來——"],
+							["gojo_young", "不用不用,你剛吞完一隻,休息。[往前走]喂,放映師,我趕時間,直接跳到結局可以嗎?"],
+						],
+						"after": [
+							["gojo_young", "好,解決。……嗯?"],
+							["", "咒靈消散了,放映機卻沒有停。"],
+							["geto", "帳沒有解除。悟,術式的主體不是牠。"],
+							["gojo_young", "我知道。——剛才有一瞬間,無下限斷了。不是被破解,是像被誰「喊了卡」。"],
+							["geto", "你的無下限?"],
+							["gojo_young", "很新鮮吧。[笑]我開始覺得這個任務有趣了。"],
+							["", "銀幕上,出現了兩個穿著高專制服的背影。"],
+						],
+					},
+					{
+						"id": "1-2", "title": "沒有片尾的電影",
+						"foe": {"info": FILM_GOJO_INFO},
+						"health": 1.1, "damage": 0.85, "think": 1.2, "idle": 0.15,
+						"foe_setup": {"tint": FILM_TINT},
+						"abilities": [],
+						"exp": 180,
+						"tip": "術式失效:這一場只能用普攻、防禦和衝刺。等他的無下限結束再出手",
+						"before": [
+							["", "銀幕上的兩個人並肩走著。同樣的坡道,同樣的夏天,同樣的蟬聲——只是一直走,一直走,走不到任何地方。"],
+							["geto", "……是我們。"],
+							["gojo_young", "拍得不錯嘛,就是劇本很無聊。沒有反派,沒有高潮,連片尾都沒有。"],
+							["", "銀幕上白髮的少年轉過頭,摘下墨鏡,看向觀眾席。"],
+							["film_gojo", "無聊?這是你最喜歡的一段耶。兩個人,最強,什麼都不用想。所以我幫你一直播下去。"],
+							["gojo_young", "哇,我的臉講這種話好噁心。傑,你——"],
+							["", "咒力沒有回應。蒼沒有成形,無下限沒有張開。六眼裡的世界,像收訊不良的電視一樣起了雪花。"],
+							["gojo_young", "……術式出不來。"],
+							["film_gojo", "在這部電影裡,「最強」的角色只有一個。[從銀幕裡踏出來]而你現在坐在觀眾席。"],
+							["geto", "悟!"],
+							["gojo_young", "別過來,傑。[笑,捲起袖子]只是不能用術式而已。揍自己這種機會,可不是每天都有。"],
+						],
+						"after": [
+							["", "銀幕上的少年碎成一片光點,又像倒帶一樣,慢慢拼回銀幕裡。"],
+							["film_gojo", "你贏了也沒有用。電影還沒演完。——因為你們誰都不想看到結局,不是嗎?"],
+							["", "銀幕像水面一樣鼓了起來。地板、座椅、光線,全部朝著它傾斜。"],
+							["gojo_young", "整個空間在被捲進去——傑!手!"],
+							["", "夏油傑伸出了手。"],
+							["", "慢了半拍。"],
+							["", "指尖擦過指尖。兩個人朝著銀幕的兩端,各自墜落下去。"],
+							["gojo_young", "傑——!"],
+							["", "放映機還在轉。沒有人的放映廳裡,電影繼續播著那條走不完的坡道。"],
+						],
+					},
+				],
+			},
+			{
+				"title": "第二章　看不見的人",
+				"stages": [
+					{
+						"id": "2-1", "title": "雜訊",
+						"foe": {"character": "宇智波佐助"},
+						"health": 1, "damage": 0.95, "think": 1.2, "idle": 0.15,
+						"abilities": [],
+						"unlock": "blue_throw",
+						"exp": 200,
+						"tip": "術式還沒回來,只能靠體術。佐助的千鳥要蓄力,看到就拉開或防禦",
+						"before": [
+							["", "醒來的時候,頭上是霓虹燈。"],
+							["", "「歌舞伎町一番街」的招牌,接在一片從沒見過的木造屋頂上。居酒屋的紅燈籠旁邊,掛著畫有樹葉記號的布簾。"],
+							["gojo_young", "……這什麼爛接景。美術組偷懶嗎。"],
+							["", "他習慣性地睜開六眼。"],
+							["", "沙——————"],
+							["gojo_young", "嗚哇。[按住眼睛]全是雜訊。咒力、距離、殘穢,什麼都看不到。"],
+							["gojo_young", "傑?……傑!"],
+							["", "沒有回答。從出生到現在,五條悟第一次不知道一個人在哪裡。"],
+							["sasuke", "你在喊誰。", "???"],
+							["sasuke", "大白天戴著墨鏡,在屋頂上大吼大叫。那雙眼睛——不是寫輪眼,也不是白眼。你是哪個村子派來的。", "黑髮的少年"],
+							["gojo_young", "村子?我東京來的。小朋友,有沒有看到一個瀏海很怪的高個子?"],
+							["sasuke", "……瀏海。", "黑髮的少年"],
+							["gojo_young", "對,這樣一撮,很怪。"],
+							["sasuke", "沒興趣。我只問一次:你的眼睛看得見什麼。", "黑髮的少年"],
+							["gojo_young", "現在嗎?[苦笑]老實說,什麼都看不見。"],
+							["sasuke", "那就用身體回答。", "黑髮的少年"],
+						],
+						"after": [
+							["sasuke", "……夠了。你沒有殺氣,打法卻像是從來沒有輸過的人。"],
+							["gojo_young", "因為真的沒輸過啊。——呃,最近輸過一次。那次不算。"],
+							["sasuke", "你一直在看很遠的地方,跟我打的時候也是。你的眼睛習慣一次看見全部,所以反而沒在看眼前的人。"],
+							["gojo_young", "……"],
+							["sasuke", "我叫宇智波佐助。我也在找人。一個我以為我很了解的人。"],
+							["gojo_young", "找到之後呢?"],
+							["sasuke", "殺了他。"],
+							["gojo_young", "哇,好沉重。我只是要把人撿回去而已啦。"],
+							["", "打鬥的時候,有一瞬間,雜訊的縫隙裡閃過了熟悉的藍色。"],
+							["gojo_young", "——蒼,回來了。只有一點點,但回來了。"],
+							["sasuke", "往南走有一條全是甜食店的街,打聽消息的人都聚在那裡。……別再戴著墨鏡在屋頂上叫了,很吵。"],
+						],
+					},
+					{
+						"id": "2-2", "title": "最後一份聖代",
+						"foe": {"info": JIRAIYA_INFO},
+						"health": 1.3, "damage": 1.0, "think": 1.1, "idle": 0.15,
+						"unlock": "infinity",
+						"exp": 240,
+						"tip": "找回了蒼放(招式一)。自來也還沒認真,趁現在",
+						"before": [
+							["", "甜食街。可麗餅、糰子、鯛魚燒,還有一塊寫著「巨無霸草莓聖代 本日最後一份」的立牌。"],
+							["gojo_young", "腦袋要糖分才轉得動。老闆,那個聖代——"],
+							["jiraiya", "老闆!那份聖代,老夫要了!", "???"],
+							["", "兩隻手同時拍在櫃台上。"],
+							["gojo_young", "……大叔,我先來的。"],
+							["jiraiya", "喔?小鬼,你知道老夫是誰嗎?[擺出架式]妙木山蛤蟆仙人,三忍之一,風靡天下的大文豪——自來也大人是也!"],
+							["gojo_young", "沒聽過。聖代是我的。"],
+							["jiraiya", "哈!老夫為了取材三天沒闔眼,這份聖代是老夫寫完稿子給自己的獎賞!"],
+							["gojo_young", "我朋友不見了、眼睛壞了、術式只剩一招,我比你慘多了好嗎!"],
+							["jiraiya", "嗯——?[瞇起眼睛打量]……有意思。小鬼,你身上的查克拉——不對,不是查克拉。又冰又亮,像隔著一層玻璃。"],
+							["jiraiya", "好!打贏老夫,聖代就是你的。老夫只用一隻手。"],
+							["gojo_young", "一隻手?[笑]大叔,你會後悔喔。我可是最強。"],
+						],
+						"after": [
+							["jiraiya", "哈哈哈哈!不錯不錯!老夫好久沒被人逼到用兩隻手了!"],
+							["gojo_young", "哈……哈……等一下,你剛才根本沒在認真吧。"],
+							["jiraiya", "看得出來嗎?"],
+							["gojo_young", "看不出來才氣啊!六眼沒壞的話,你有幾斤幾兩我一眼就——"],
+							["jiraiya", "就怎樣?"],
+							["gojo_young", "……"],
+							["", "(就算看得見,這個大叔的底,自己真的量得出來嗎。)"],
+							["", "被逼到牆角的那一瞬間,身體先動了。熟悉的「碰不到」的感覺,薄薄地張開在皮膚上。"],
+							["gojo_young", "——無下限。回來了。"],
+							["jiraiya", "喔!就是這個,這層玻璃!很好,這樣才有意思。[把外衣一甩]小鬼,聖代會融。下一回合,老夫稍微認真一點。"],
+						],
+					},
+					{
+						"id": "2-3", "title": "強得離譜",
+						"foe": {"info": JIRAIYA_SAGE_INFO},
+						"health": 1.6, "damage": 1.2, "think": 0.9, "idle": 0.08,
+						"foe_setup": {"sage": true},
+						"rounds": 2,
+						"unlock": "blue_pull",
+						"exp": 320,
+						"tip": "找回了無下限(招式二)。仙人模式的自來也又快又痛,無下限留給他的大招",
+						"before": [
+							["", "自來也咬破拇指,在掌心一抹。煙霧散開的時候,他的眼角多了紅色的隈取。"],
+							["jiraiya_sage", "仙人模式。本來是對付更麻煩的傢伙才用的。"],
+							["gojo_young", "為了一份聖代?"],
+							["jiraiya_sage", "為了一個有趣的小鬼。[笑]你說你是最強。老夫年輕的時候也這麼想過。"],
+							["jiraiya_sage", "那時候老夫身邊有個傢伙,頭腦比老夫好,忍術比老夫強,話比老夫少。老夫一直覺得,只要兩個人站在一起,就沒有做不到的事。"],
+							["gojo_young", "……那個人呢?"],
+							["jiraiya_sage", "打贏老夫再告訴你。來!"],
+						],
+						"after": [
+							["", "聖代早就融了。兩個人坐在店門口的長椅上,一人一根湯匙,分著那杯粉紅色的湯。"],
+							["gojo_young", "……強得離譜。大叔你到底是什麼人啊。"],
+							["jiraiya", "說了,大文豪。[挖了一大口]你也不賴。最後那一招,把老夫整個人吸過去再甩出去——那是什麼?"],
+							["gojo_young", "順轉「蒼」。打到一半才想起來怎麼用的。"],
+							["jiraiya", "哈哈!越打越強的類型,最麻煩了。"],
+							["gojo_young", "所以,那個人呢?你說比你強的那個。"],
+							["jiraiya", "……走了。"],
+							["jiraiya", "某一天開始,他看的東西和老夫不一樣了。老夫每天都見到他,每天都和他說話,卻到最後一刻都沒發現。追上去的時候,他已經站在老夫搆不到的地方。"],
+							["jiraiya", "老夫看得見山頂上一隻蒼蠅的翅膀,卻看不見站在旁邊的朋友。很好笑吧。"],
+							["gojo_young", "……"],
+							["", "夏天的坡道。慢了半拍的笑。「沒什麼味道。」"],
+							["gojo_young", "大叔。我朋友的笑,最近都慢半拍。"],
+							["jiraiya", "那你還坐在這裡吃聖代?"],
+							["gojo_young", "[站起來]吃完了。謝啦,大文豪。"],
+							["jiraiya", "喂小鬼!你那個朋友——找到之後,別急著講道理。先問他,吃飯了沒有。"],
+							["", "六眼的雜訊還沒有散。但五條悟第一次覺得,該看的東西,也許本來就不在那麼遠的地方。"],
+						],
+					},
+				],
+			},
+			{
+				"title": "第三章　不苦的味道",
+				"stages": [
+					{
+						"id": "3-1", "title": "草原",
+						"story_only": true, "hero": "geto",
+						"exp": 60,
+						"before": [
+							["", "風。草的味道。很遠的地方有鳥在叫。"],
+							["", "夏油傑睜開眼睛,看見一片沒有盡頭的草原,和一片沒有電線的天空。"],
+							["geto", "……悟?"],
+							["", "沒有回答。他往體內探了探——咒靈都還在,安安靜靜地沉在最底下。"],
+							["geto", "(沒有殘穢,沒有詛咒。這片土地上,連一隻蠅頭都感覺不到。)"],
+							["geto", "(……好安靜。)"],
+							["", "草原中央,有一個寶箱。寶箱外面,露著兩條晃來晃去的腿。"],
+							["frieren", "好暗……好可怕……", "???"],
+							["geto", "……"],
+							["geto", "需要幫忙嗎?"],
+							["frieren", "需要。用拉的牠會咬得更緊,請用推的。", "寶箱裡的聲音"],
+							["", "一陣手忙腳亂之後,寶箱吐出了一個銀髮、尖耳朵的少女。她拍了拍身上的口水,表情一點也沒變。"],
+							["frieren", "得救了。我是芙莉蓮,魔法使。"],
+							["geto", "夏油傑。……那個,是會吃人的箱子吧。妳為什麼要把頭伸進去?"],
+							["frieren", "判別的魔法說,有九成九的機率是寶箱怪。"],
+							["geto", "那不就是寶箱怪嗎。"],
+							["frieren", "還有百分之一。裡面說不定有珍貴的魔導書。"],
+							["geto", "[笑]"],
+							["", "那個笑來得很快。快到他自己都愣了一下。"],
+						],
+					},
+					{
+						"id": "3-2", "title": "不苦的味道",
+						"story_only": true, "hero": "geto",
+						"exp": 60,
+						"before": [
+							["", "傍晚。芙莉蓮用一種「只會把柴點著的魔法」生了營火,鍋子裡煮著叫不出名字的根莖和肉乾。"],
+							["frieren", "作為謝禮,請你吃飯。味道很普通,不要期待。"],
+							["geto", "謝謝。……說起來,妳不問我從哪裡來的嗎?穿著這種衣服,突然出現在草原上。"],
+							["frieren", "最近常有。會用刀的、跑得很快的、眼睛會變紅的。大家都說自己是掉進來的。"],
+							["frieren", "活久了就知道,世界偶爾會這樣。過個幾十年就習慣了。"],
+							["geto", "幾十年……"],
+							["", "木碗遞了過來。夏油傑道了謝,舀了一匙,放進嘴裡。"],
+							["", "鹹的。有一點草的澀味。肉乾泡軟之後,有煙燻的香氣。"],
+							["", "就只是這樣。"],
+							["geto", "……"],
+							["frieren", "不合胃口嗎?"],
+							["geto", "不是。[看著碗]……很好吃。"],
+							["", "他已經想不起來,上一次吃東西的時候嘴裡沒有那個味道,是什麼時候的事了。"],
+							["", "祓除,吸收。祓除,吸收。每吞下一顆,那股像擦過嘔吐物的抹布一樣的味道,就在舌根多留一層。吃什麼都蓋不掉。"],
+							["", "可是這裡沒有詛咒。這碗湯,只有湯的味道。"],
+							["geto", "可以……再一碗嗎?"],
+							["frieren", "可以。鍋子裡還很多。"],
+							["", "他吃了三碗。芙莉蓮什麼也沒問。"],
+						],
+					},
+					{
+						"id": "3-3", "title": "壓得很深的人",
+						"story_only": true, "hero": "geto",
+						"exp": 80,
+						"before": [
+							["", "夜裡。營火只剩下紅色的炭。"],
+							["frieren", "傑。你的魔力——你們那邊好像不叫魔力——壓得很低呢。"],
+							["geto", "……看得出來?"],
+							["frieren", "看得出來。露在外面的只有一點點,底下卻深得看不到底。裡面還裝著很多不是你自己的東西。"],
+							["frieren", "而且不是今天才壓的。是每天、每一刻,連睡覺的時候都在壓。壓到自己都忘了有在用力。"],
+							["geto", "妳怎麼知道。"],
+							["frieren", "因為我也是。[伸出手,指尖亮起一點很小的光]我這樣壓了一千年。為了讓敵人以為我很弱。"],
+							["geto", "一千年……為了騙過敵人。"],
+							["frieren", "嗯。所以我有點好奇。"],
+							["frieren", "你身邊沒有敵人。那你是壓給誰看的?"],
+							["", "炭火嗶剝地響了一聲。"],
+							["geto", "……我有一個朋友。"],
+							["geto", "他很強。強到全世界只有他一個人站在那個地方。以前,我是站在他旁邊的。"],
+							["geto", "要是讓他知道,那些東西是什麼味道、我每天在想什麼——"],
+							["", "他沒有說完。"],
+							["frieren", "我以前也有同伴。一起旅行了十年。對我來說十年很短,所以我什麼都沒有問。"],
+							["frieren", "等到想問的時候,那個人已經不在了。"],
+							["frieren", "人類的時間很短,傑。壓著不說的話,會來不及的。"],
+							["geto", "……"],
+							["geto", "[慢了半拍,笑]妳說得對。"],
+							["", "那個笑,又慢了半拍。"],
+							["", "芙莉蓮看著他,沒有再說什麼。活了一千年的魔法使知道,有些東西不是一個晚上、一碗湯就壓得住的——也不是一個晚上、一碗湯就鬆得開的。"],
+							["frieren", "明天往東走吧。那邊有一座拼起來的城鎮,掉進來的人都會去那裡。"],
+							["geto", "謝謝。……芙莉蓮小姐。那碗湯,真的很好吃。"],
+							["frieren", "那是很普通的湯喔。"],
+							["geto", "嗯。所以才好吃。"],
+							["", "草原的另一頭,很遠很遠的地方,有一個戴著墨鏡的少年正朝著這裡走來。"],
+							["", "他的眼睛,還看不見。"],
+							["", "第一篇章【墮落】　待續"],
+						],
+					},
+				],
+			},
+		],
+	},
 ]
 
 
@@ -548,9 +960,22 @@ static func add_exp(progress: Dictionary, amount: int) -> int:
 	return gained
 
 
-## 對手的角色資料(格式同 GameState.CHARACTERS 的一筆)。
+## 這一關是不是只有劇情、沒有對戰。
+static func story_only(stage: Dictionary) -> bool:
+	return bool(stage.get("story_only", false))
+
+
+## 主角的角色資料(已套用這篇故事指定的型態)。
+static func hero_info(story_id: String) -> Dictionary:
+	var entry := story(story_id)
+	return GameState.form_info(maxi(GameState.find_character(str(entry.get("character", ""))), 0), int(entry.get("form", 0)))
+
+
+## 對手的角色資料(格式同 GameState.CHARACTERS 的一筆)。純劇情的關卡沒有對手,回傳空字典。
 static func foe_info(stage: Dictionary) -> Dictionary:
-	var foe: Dictionary = stage.foe
+	var foe: Dictionary = stage.get("foe", {})
+	if foe.is_empty():
+		return {}
 	if foe.has("info"):
 		return foe.info
 	var index := GameState.find_character(str(foe.get("character", "")))
@@ -559,9 +984,10 @@ static func foe_info(stage: Dictionary) -> Dictionary:
 
 ## 準備好一場故事對戰的設定,交給 GameState.story_fight(內容見那裡的說明)。
 static func fight_setup(story_id: String, stage_index: int, progress: Dictionary) -> Dictionary:
-	var entry := story(story_id)
 	var stage := stages(story_id)[stage_index]
-	var hero := GameState.CHARACTERS[maxi(GameState.find_character(str(entry.character)), 0)]
+	var hero := hero_info(story_id)
+	# 這一關有指定能用的能力就照指定的(術式失效的關卡),沒有就是到目前為止領悟的
+	var known: Array = stage.get("abilities", abilities(story_id, int(progress.cleared)))
 	return {
 		"story": story_id,
 		"stage": stage_index,
@@ -571,7 +997,7 @@ static func fight_setup(story_id: String, stage_index: int, progress: Dictionary
 				"health": stat_scale(progress, "health"),
 				"damage": stat_scale(progress, "damage"),
 				"energy": stat_scale(progress, "energy"),
-				"abilities": abilities(story_id, int(progress.cleared)),
+				"abilities": known,
 			},
 			{"health": float(stage.get("health", 1.0)), "damage": float(stage.get("damage", 1.0))}.merged(stage.get("foe_setup", {})),
 		],
