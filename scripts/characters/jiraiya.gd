@@ -3,8 +3,9 @@ extends Fighter
 ## 以自來也為藍本的角色。氣量上限 5 格(在 jiraiya.tscn 設定 max_energy = 500)。
 ##
 ## 仙人能量(血條下方的計量條):在場上會慢慢累積,攻擊打中對手累積得更快;整場對戰延續。
-##   滿了之後放大招(5 格氣)進入仙人模式,一直持續到整場對戰結束:
+##   滿了之後放大招(5 格氣)進入仙人模式,持續 40 秒(回合結束也會解除,不會帶到下一回合):
 ##   持續回氣,移動速度、攻擊力、跳躍力 +20%,普攻與三招都換成仙人模式的版本。
+##   時間到了仙人能量歸零,重新累積。
 ## 追擊(破壁)時對手血量低於 5%:改成斬殺,叫出蛤蟆文太一刀斬倒。
 ##
 ## 一般:
@@ -18,7 +19,7 @@ extends Fighter
 ##   蛤蟆油炎彈(上 + skill,2 格):第一下蛤蟆往前方地上吐油(踩到會緩速);3 秒內再按一次吐火點燃,
 ##     火燒 4 秒,在火裡的人會【燒傷】(每秒 30 點,離開後再燒 5 秒)。
 ##   仙法・超大玉螺旋丸(下 + special,4 格):凝聚 0.5 秒後閃到對手背後,連續輾壓再擊飛;
-##     擋不住,而且不看累積次數、一定破壁。
+##     擋不住,被打中的人到招式結束前都不能脫出,而且不看累積次數、一定破壁。
 
 const FX_DIR := "res://assets/jiraiya_fx"
 const NARUTO_FX := "res://assets/naruto_fx"
@@ -36,6 +37,7 @@ const SAGE_MAX := 100.0
 const SAGE_PASSIVE := SAGE_MAX / 60.0   # 在場上每秒累積(光站著 60 秒滿)
 const SAGE_PER_HIT := 2.5               # 每打中一下(正常互打大約 40 秒滿)
 const SAGE_COST := 500
+const SAGE_TIME := 40.0                 # 仙人模式持續多久
 const SAGE_CAST := 0.9
 const SAGE_RELEASE := 0.45
 const SAGE_BOOST := 1.2                 # 移動速度、攻擊力
@@ -95,12 +97,14 @@ const BIG_TICK := 0.12
 const BIG_TICKS := 5
 const BIG_SIZE := Vector2(250, 210)
 const BIG_END := 0.4
+const BIG_ESCAPE_LOCK := 0.35           # 最後一下打完之後,還有多久不能脫出(這時已經被打飛去撞牆了)
 const BIG_HAND := Vector2(74, -84)
 
 enum Big { NONE, GATHER, GRIND }
 
 var _sage := false
 var _sage_energy := 0.0
+var _sage_time := 0.0            # 仙人模式還剩幾秒(故事裡整場都是仙人模式的那一場不倒數)
 var _sage_shown := -1
 var _sage_locked := false        # 故事:這一場不會累積仙人能量
 var _sage_forced := false        # 故事:這一場從頭到尾都是仙人模式
@@ -252,6 +256,8 @@ func new_match() -> void:
 
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_moves()
+	if _sage and not _sage_forced:
+		_end_sage()  # 仙人模式不會帶到下一回合
 	_ball_cooldown = 0.0
 	_regen_bank = 0.0
 	_floor_y = spawn_position.y
@@ -300,7 +306,10 @@ func sage_energy() -> float:
 
 
 func meter_info() -> Dictionary:
-	return {"name": "仙人能量", "color": SAGE_COLOR, "text": "仙人模式" if _sage else "仙人能量"}
+	var text := "仙人能量"
+	if _sage:
+		text = "仙人模式" if _sage_forced else "仙人模式 %d" % ceili(_sage_time)
+	return {"name": "仙人能量", "color": SAGE_COLOR, "text": text}
 
 
 func _tick_sage(delta: float) -> void:
@@ -312,6 +321,12 @@ func _tick_sage(delta: float) -> void:
 			if whole > 0:
 				_regen_bank -= whole
 				_set_energy(energy + whole)
+		if not _sage_forced and input_enabled:
+			_sage_time -= delta
+			if _sage_time <= 0.0:
+				_end_sage()
+			else:
+				_emit_sage()
 		return
 	if input_enabled and state != State.KO:
 		_gain_sage(SAGE_PASSIVE * delta)
@@ -325,12 +340,15 @@ func _gain_sage(amount: float) -> void:
 
 
 func _emit_sage() -> void:
-	var ratio := 1.0 if _sage else _sage_energy / SAGE_MAX
-	var shown := int(ratio * 300.0) + (1000 if _sage else 0)
+	# 仙人模式中計量條顯示剩下的時間,一路倒扣回零
+	var ratio := _sage_energy / SAGE_MAX
+	if _sage:
+		ratio = 1.0 if _sage_forced else clampf(_sage_time / SAGE_TIME, 0.0, 1.0)
+	var shown := int(ratio * 300.0) + (1000 + ceili(_sage_time) * 10000 if _sage else 0)
 	if shown == _sage_shown:
 		return
 	_sage_shown = shown
-	meter_changed.emit(ratio, ratio >= 1.0)
+	meter_changed.emit(ratio, _sage or ratio >= 1.0)
 
 
 func _set_sage(on: bool) -> void:
@@ -358,9 +376,21 @@ func _start_sage() -> void:
 
 
 func _enter_sage() -> void:
+	_sage_time = SAGE_TIME
 	_set_sage(true)
 	_power_burst(SAGE_COLOR)
 	screen_shake.emit(10.0)
+
+
+## 仙人模式結束(時間到,或回合結束):變回一般狀態,仙人能量從零重新累積。
+func _end_sage() -> void:
+	_sage_time = 0.0
+	_sage_energy = 0.0
+	_set_sage(false)
+
+
+func sage_time() -> float:
+	return _sage_time
 
 
 ## 用不走攻擊框的招式打對手;打中了仙人能量多一點。
@@ -922,8 +952,11 @@ func _tick_big(delta: float) -> void:
 		screen_shake.emit(20.0 if last else 6.0)
 		if not _rect_hits_opponent(center, BIG_SIZE):
 			continue
-		if _strike(_big_final if last else _grind_hit) and last:
-			opponent.force_wall_break(self, facing)
+		if _strike(_big_final if last else _grind_hit):
+			# 被打中的人到招式結束前都不能脫出
+			opponent.lock_escape(BIG_TICK * (BIG_TICKS + 1 - _big_count) + BIG_ESCAPE_LOCK)
+			if last:
+				opponent.force_wall_break(self, facing)
 	if _big_count > BIG_TICKS:
 		_big = Big.NONE
 		_cast_duration = _state_time + BIG_END

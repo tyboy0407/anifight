@@ -25,7 +25,7 @@ const START_ENERGY := 100
 const SPECIAL_COST := 100
 const SUPER_COST := 300
 const TELEPORT_COST := 100
-const ESCAPE_COST := 100
+const ESCAPE_COST := 200
 const ENERGY_PER_DAMAGE_DEALT := 0.3
 const ENERGY_PER_DAMAGE_TAKEN := 0.2
 const ENERGY_PER_DAMAGE_BLOCKED := 0.1
@@ -161,6 +161,7 @@ var _scorch_rate := 0.0    # 燒傷每秒扣多少血
 var _scorch_clock := 0.0
 ## 被「必定破牆」的招式擊飛(見 force_wall_break);對戰場景讀完就清掉
 var wall_forced := false
+var _escape_lock := 0.0  # 這段時間內不能用受擊脫出(見 lock_escape)
 var _bleed_rate := 0.0   # 流血期間每秒扣掉「當下血量」的比例
 var _bleed_clock := 0.0  # 離下一次扣血還有幾秒
 var _break_scale := 1.0  # 破防期間受到傷害的倍率
@@ -299,6 +300,7 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_bleed_time = 0.0
 	_scorch_time = 0.0
 	wall_forced = false
+	_escape_lock = 0.0
 	_scripted_frame = -1
 	_update_seal_label()
 	_set_hitbox(false)
@@ -317,6 +319,7 @@ func _physics_process(delta: float) -> void:
 	_state_time += delta
 	_dash_cooldown = maxf(_dash_cooldown - delta, 0.0)
 	_tick_energy_seal(delta)
+	_escape_lock = maxf(_escape_lock - delta, 0.0)
 	if state != State.DASH and state != State.SCRIPTED:
 		velocity.y += GRAVITY * delta
 
@@ -605,7 +608,7 @@ func _tick_guard(delta: float) -> void:
 
 func _tick_hitstun(delta: float) -> void:
 	_apply_friction(delta)
-	if _pressed("escape") and _spend_energy(escape_cost()):
+	if can_escape() and _pressed("escape") and _spend_energy(escape_cost()):
 		_start_burst()
 	elif _state_time >= _stun_time:
 		_set_state(State.IDLE)
@@ -1242,7 +1245,17 @@ func is_immovable() -> bool:
 
 ## 現在能不能用受擊脫出:地面硬直中,或是在空中被追打時。
 func can_escape() -> bool:
+	if _escape_lock > 0.0:
+		return false
 	return state == State.HITSTUN or (state == State.LAUNCHED and not _launch_protected)
+
+
+## 接下來這段時間內不能用受擊脫出(被「打中就逃不掉」的招式命中時由對手呼叫)。
+func lock_escape(duration: float) -> void:
+	if puppet_of != null:
+		puppet_of.lock_escape(duration)
+		return
+	_escape_lock = maxf(_escape_lock, duration)
 
 
 ## 幽步:瞬間移動到對手背後。

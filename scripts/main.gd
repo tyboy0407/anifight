@@ -21,8 +21,8 @@ const FAR_PARALLAX := 0.25
 const MID_PARALLAX := 0.6
 const KO_SLOWMO_SCALE := 0.35  # 打倒對手時的慢動作速度
 const KO_SLOWMO_TIME := 0.6    # 慢動作持續的實際秒數
-const COMMON_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
-const STORY_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   M 聲音開關   Esc 回故事"
+const COMMON_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
+const STORY_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 回故事"
 const STORY_WIN_DELAY := 2.6    # 故事模式打贏後,過多久回到故事畫面
 # 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
 const WALL_BREAK_HITS := 2
@@ -31,7 +31,7 @@ const SCENES: Array[Dictionary] = [
 	{"prefix": "", "ground": Color8(46, 42, 60)},
 	{"prefix": "grove_", "ground": Color8(46, 41, 42)},
 ]
-const NET_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(1格)   |   M 聲音開關   Esc 回選角"
+const NET_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 回選角"
 # 連線對戰:雙方各自模擬,只互傳按鍵。每一格都要等雙方這一格的按鍵到齊才往前算,
 # 所以兩邊算出來的每一格完全一樣;自己的按鍵延後 GameState.net_delay 格才生效,讓對方來得及收到。
 const NET_CHECK_EVERY := 30     # 每隔幾格互相比對一次狀態,不一樣就是不同步
