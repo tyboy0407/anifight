@@ -656,11 +656,15 @@ func _setup_wall_break() -> void:
 ## 有人被招式打飛去撞地圖邊緣的牆:算在打他的人頭上,滿兩次就把牆撞破。
 func _on_wall_slammed(source: Fighter, side: int, victim_index: int) -> void:
 	var attacker_index := 1 - victim_index
+	# 「必定破牆」的招式(自來也的超大玉螺旋丸):不看累積的次數
+	var forced := _fighters[victim_index].wall_forced
+	_fighters[victim_index].wall_forced = false
 	if not _round_active or _break.active() or source != _fighters[attacker_index]:
 		return
-	_wall_hits[attacker_index] += 1
-	if _wall_hits[attacker_index] < _wall_break_hits:
-		return
+	if not forced:
+		_wall_hits[attacker_index] += 1
+		if _wall_hits[attacker_index] < _wall_break_hits:
+			return
 	# 追擊的人自己正在挨打或倒地的話,這一次先不破;次數留著,下一次撞牆再破
 	if _fighters[attacker_index].state in [Fighter.State.KO, Fighter.State.HITSTUN, Fighter.State.LAUNCHED, Fighter.State.DOWN,
 			Fighter.State.GETUP, Fighter.State.STUNNED]:

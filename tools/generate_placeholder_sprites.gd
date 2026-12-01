@@ -222,6 +222,7 @@ const STYLES := [
 		"top": Color(0.42, 0.5, 0.4), "sleeve": Color(0.42, 0.5, 0.4),
 		"pants": Color(0.36, 0.44, 0.35), "sash": Color(0, 0, 0, 0),
 		"long_hair": true, "tall_hair": true, "headband": Color(0.74, 0.75, 0.8), "yoke": Color(0.76, 0.16, 0.14),
+		"moves": "naruto",
 	},
 	{
 		"id": "jiraiya_sage",
@@ -229,7 +230,8 @@ const STYLES := [
 		"top": Color(0.42, 0.5, 0.4), "sleeve": Color(0.42, 0.5, 0.4),
 		"pants": Color(0.36, 0.44, 0.35), "sash": Color(0, 0, 0, 0),
 		"long_hair": true, "tall_hair": true, "headband": Color(0.74, 0.75, 0.8), "yoke": Color(0.76, 0.16, 0.14),
-		"eye": Color(1.0, 0.82, 0.2),
+		"eye": Color(1.0, 0.82, 0.2), "shoulder_toad": Color(0.45, 0.62, 0.3),
+		"moves": "naruto",
 	},
 	# 芙莉蓮(目前只在故事的對話裡出現):銀白色的長髮、綠色的眼睛、白色的長袍,手上一根法杖。
 	{
@@ -1192,6 +1194,13 @@ func _draw_figure(p: Dictionary) -> void:
 	if _style.has("yoke"):
 		# 外套的肩膀是另一個顏色
 		_fill(shoulder + Vector2i(-3, -1), Vector2i(6, 3), _style.yoke)
+	if _style.has("shoulder_toad"):
+		# 仙人模式:蹲在後肩上的小蛤蟆(一團綠色、兩顆凸出來的眼睛)
+		var toad: Color = _style.shoulder_toad
+		_fill(shoulder + Vector2i(-5, -4), Vector2i(4, 3), toad)
+		_fill(shoulder + Vector2i(-5, -5), Vector2i(1, 1), toad.lightened(0.5))
+		_fill(shoulder + Vector2i(-2, -5), Vector2i(1, 1), toad.lightened(0.5))
+		_fill(shoulder + Vector2i(-5, -2), Vector2i(4, 1), toad.darkened(0.3))
 	_fill(p.neck + Vector2i(-1, -1), Vector2i(3, 2), _skin())
 	if _style.get("collar", false):
 		# 制服的高領,遮住脖子的下半截

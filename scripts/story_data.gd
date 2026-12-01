@@ -116,14 +116,14 @@ const FILM_GOJO_INFO := {
 	"summary": "",
 }
 
-## 自來也:目前只在故事裡當對手(scripts/characters/jiraiya.gd,招式是暫定的)。
-## 仙人模式的那一場另外在 foe_setup 給 {"sage": true}。
+## 自來也(scripts/characters/jiraiya.gd)。故事裡用 foe_setup 決定仙人模式:
+## {"sage": false} 是這一場不會進仙人模式,{"sage": true} 是這一場從頭到尾都是仙人模式。
 const JIRAIYA_INFO := {
 	"name": "自來也",
 	"scene": "res://scenes/characters/jiraiya.tscn",
 	"sprites": "res://assets/characters/jiraiya",
 	"hair": Color(0.94, 0.94, 0.9),
-	"skills": ["火遁・炎彈", "螺旋丸", ""],
+	"skills": ["螺旋丸", "毛蝟", "仙人模式"],
 	"summary": "",
 }
 
@@ -132,7 +132,7 @@ const JIRAIYA_SAGE_INFO := {
 	"scene": "res://scenes/characters/jiraiya.tscn",
 	"sprites": "res://assets/characters/jiraiya_sage",
 	"hair": Color(0.94, 0.94, 0.9),
-	"skills": ["火遁・炎彈", "螺旋丸", "超大玉螺旋丸"],
+	"skills": ["大玉螺旋丸", "蛤蟆油炎彈", "超大玉螺旋丸"],
 	"summary": "",
 }
 
@@ -724,6 +724,7 @@ const STORIES: Array[Dictionary] = [
 					{
 						"id": "2-2", "title": "最後一份聖代",
 						"foe": {"info": JIRAIYA_INFO},
+						"foe_setup": {"sage": false},
 						"health": 1.3, "damage": 1.0, "think": 1.1, "idle": 0.15,
 						"unlock": "infinity",
 						"exp": 240,

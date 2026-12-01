@@ -9,6 +9,7 @@ pixelfx(https://github.com/patch-gg/pixelfx,MIT 授權)是一套用程式畫的�
     assets/domain_void_fx/、assets/domain_shrine_fx/   領域展開的背景(無量空處、伏魔御廚子)
     assets/naruto_fx/    火影忍者系列角色的特效(苦無、螺旋丸、飛雷神印記、影分身的白煙)
     assets/sasuke_fx/    宇智波佐助的特效(千鳥、雷槍、豪火球、燃燒、麒麟、麻痺)
+    assets/jiraiya_fx/   自來也的招式(蛤蟆文太、毛蝟、蛤蟆油與火)
     assets/geto_fx/      夏油傑的咒靈(蜈蚣、鯊魚、漩渦、咒靈衝擊波;青年:飛魚、蠕蟲、魟魚、虹龍)和計量用的咒靈球
 
     python tools/import_pixelfx.py            # 全部重做
@@ -215,6 +216,17 @@ GETO = {
     "dragon_bite": dict(id="anifight/curse-dragon", opts={"mode": "bite"}, loop=True, speed=1.5),
 }
 
+# 自來也的招式,都是自己寫的(tools/pixelfx_custom/)
+JIRAIYA = {
+    # 斬殺用的蛤蟆文太:從煙裡冒出來、拔刀往右上方斬、再化成煙(一次,出現後 0.75 秒砍中)。原點在腳下的地面
+    "bunta": dict(id="anifight/toad-boss"),
+    # 毛蝟:包住全身的白色髮針(循環)。對齊點在球心
+    "needle": dict(id="anifight/hair-needle", loop=True),
+    # 蛤蟆油(循環)與點著之後的火(循環):圖寬 120 像素,遊戲裡橫向拉到油的長度。原點在地面的正中央
+    "oil": dict(id="anifight/toad-oil", loop=True),
+    "oilfire": dict(id="anifight/toad-oil", opts={"mode": "fire"}, loop=True),
+}
+
 # 輸出資料夾(assets 底下) -> 裡面有哪些動畫、遊戲裡的顯示倍率
 SETS = {
     "effects_fx": dict(effects=EFFECTS, scale=3.0),
@@ -225,6 +237,7 @@ SETS = {
     "naruto_fx": dict(effects=NARUTO, scale=3.0),
     "sasuke_fx": dict(effects=SASUKE, scale=3.0),
     "geto_fx": dict(effects=GETO, scale=3.0),
+    "jiraiya_fx": dict(effects=JIRAIYA, scale=3.0),
 }
 
 

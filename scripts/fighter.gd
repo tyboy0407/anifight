@@ -156,6 +156,11 @@ var _haunt_time := 0.0   # 「回憶」狀態還剩幾秒(放不出招式)
 var _slow_time := 0.0    # 「緩速」狀態還剩幾秒
 var _slow_scale := 1.0   # 緩速期間移動速度的倍率
 var _bleed_time := 0.0   # 「流血」狀態還剩幾秒
+var _scorch_time := 0.0    # 「燒傷」狀態還剩幾秒
+var _scorch_rate := 0.0    # 燒傷每秒扣多少血
+var _scorch_clock := 0.0
+## 被「必定破牆」的招式擊飛(見 force_wall_break);對戰場景讀完就清掉
+var wall_forced := false
 var _bleed_rate := 0.0   # 流血期間每秒扣掉「當下血量」的比例
 var _bleed_clock := 0.0  # 離下一次扣血還有幾秒
 var _break_scale := 1.0  # 破防期間受到傷害的倍率
@@ -292,6 +297,8 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_haunt_time = 0.0
 	_slow_time = 0.0
 	_bleed_time = 0.0
+	_scorch_time = 0.0
+	wall_forced = false
 	_scripted_frame = -1
 	_update_seal_label()
 	_set_hitbox(false)
@@ -511,7 +518,7 @@ func _tick_ground() -> void:
 	if _pressed("jump"):
 		Sfx.play("jump")
 		_spawn_dust(global_position, 3, 0.45)
-		velocity.y = JUMP_VELOCITY
+		velocity.y = jump_velocity()
 		_set_state(State.JUMP)
 		return
 	if _pressed("dash") and _dash_cooldown <= 0.0:
@@ -524,6 +531,11 @@ func _tick_ground() -> void:
 	var axis := _axis()
 	velocity.x = axis * move_speed() * _slow_factor()
 	_set_state(State.MOVE if axis != 0.0 else State.IDLE)
+
+
+## 起跳的速度(負的是往上)。有「跳躍力提升」這類狀態的角色覆寫。
+func jump_velocity() -> float:
+	return JUMP_VELOCITY
 
 
 func _tick_air() -> void:
@@ -658,6 +670,27 @@ func _check_wall_slam() -> void:
 	Sfx.play("bounce")
 	velocity.x = -velocity.x * WALL_BOUNCE
 	_report_wall_slam(side)
+
+
+## 被「必定破牆」的招式擊飛:不看累積的次數、也不必真的飛到場邊,直接當作把牆撞破了。
+## side 是往哪一邊飛出去(-1 左、1 右)。
+func force_wall_break(source: Fighter, side: int) -> void:
+	if state != State.LAUNCHED or _launch_protected:
+		return
+	_wall_credit = null
+	wall_forced = true
+	wall_slammed.emit(source, side)
+
+
+## 追擊的時候要不要改成「斬殺」的演出(見 wall_break.gd 的 FINISH)。有斬殺演出的角色覆寫。
+func wall_finisher_ready(_victim: Fighter) -> bool:
+	return false
+
+
+## 斬殺演出:叫出斬殺用的東西(例如蛤蟆文太)。at 是牠站的地面位置,side 是面向哪一邊;
+## 叫出來之後 WallBreak.FINISH_STRIKE 秒砍中。
+func wall_finisher_summon(_at: Vector2, _side: int) -> void:
+	pass
 
 
 func _report_wall_slam(side: int) -> void:
@@ -1549,6 +1582,36 @@ func _slow_factor() -> float:
 	return _slow_scale if slowed() else 1.0
 
 
+## 燒傷:這段時間內每秒固定扣 per_second 點血(每半秒扣一次);不會把人扣到倒下。
+## 已經在燒的時候再被燒到,時間取比較長的。
+func scorch(duration: float, per_second: float) -> void:
+	if puppet_of != null:
+		puppet_of.scorch(duration, per_second)
+		return
+	if state == State.KO:
+		return
+	if not scorched():
+		_scorch_clock = 0.5
+	_scorch_time = maxf(_scorch_time, duration)
+	_scorch_rate = per_second
+	_show_status_label()
+
+
+func scorched() -> bool:
+	return _scorch_time > 0.0
+
+
+func _tick_scorch(delta: float) -> void:
+	_scorch_clock -= delta
+	if _scorch_clock > 0.0:
+		return
+	_scorch_clock += 0.5
+	if state == State.KO or state == State.SCRIPTED:
+		return
+	_set_health(maxi(health - maxi(int(round(_scorch_rate * 0.5)), 1), 1))
+	_spawn_effect("spark", global_position + Vector2(0, -BODY_SIZE.y * 0.5), Color(1.0, 0.55, 0.2), 0.7)
+
+
 ## 流血:這段時間內每秒扣掉「當下血量」的 rate(0.005 就是 0.5%);不會把人扣到倒下。
 func bleed(duration: float, rate: float) -> void:
 	if puppet_of != null:
@@ -1606,7 +1669,8 @@ func energy_sealed() -> bool:
 
 
 func _tick_energy_seal(delta: float) -> void:
-	if _energy_seal_time <= 0.0 and _break_time <= 0.0 and _haunt_time <= 0.0 and _slow_time <= 0.0 and _bleed_time <= 0.0:
+	if _energy_seal_time <= 0.0 and _break_time <= 0.0 and _haunt_time <= 0.0 and _slow_time <= 0.0 and _bleed_time <= 0.0 \
+			and _scorch_time <= 0.0:
 		return
 	_energy_seal_time = maxf(_energy_seal_time - delta, 0.0)
 	_break_time = maxf(_break_time - delta, 0.0)
@@ -1615,6 +1679,9 @@ func _tick_energy_seal(delta: float) -> void:
 	if _bleed_time > 0.0:
 		_bleed_time = maxf(_bleed_time - delta, 0.0)
 		_tick_bleed(delta)
+	if _scorch_time > 0.0:
+		_scorch_time = maxf(_scorch_time - delta, 0.0)
+		_tick_scorch(delta)
 	_update_seal_label()
 
 
@@ -1632,6 +1699,8 @@ func _update_seal_label() -> void:
 		parts.append("流血 %d" % ceili(_bleed_time))
 	if slowed():
 		parts.append("緩速 %d" % ceili(_slow_time))
+	if scorched():
+		parts.append("燒傷 %d" % ceili(_scorch_time))
 	_seal_label.text = "  ".join(parts)
 
 
