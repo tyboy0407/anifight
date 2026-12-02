@@ -184,7 +184,10 @@ const CHARACTERS: Array[Dictionary] = [
 魔力解放:恢復 5 格氣
 下一招傷害 +30%
 元素轟炸:詠唱 3 秒
-轟炸 8 秒,擋不住",
+轟炸 8 秒,擋不住
+飛行:空中再按一次跳躍
+每 3 秒 1 格氣,衝刺解除
+飛行自動瞄準,不能放大招",
 	},
 ]
 
@@ -218,7 +221,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 10
+const NET_VERSION := 11
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,

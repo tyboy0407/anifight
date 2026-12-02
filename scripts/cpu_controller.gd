@@ -100,8 +100,21 @@ func _decide() -> void:
 				_press("skill", TAP)
 			return
 
-	# 對手飄在半空中而且有破綻(例如正在凝聚大招):跳上去打他
-	if foe.ai_open() and foe.global_position.y < me.global_position.y - 60.0 and not foe.is_invulnerable():
+	# 自己正在飛(例如芙莉蓮的飛行魔法):另一套操作
+	if me.ai_flying():
+		_fly(distance, toward, away, roll)
+		return
+	if me.ai_wants_fly() and roll < 0.6:
+		# 在地上先跳起來,在空中再按一次就飛起來
+		_release("down")
+		_release("jump")
+		_press("jump", TAP)
+		return
+
+	var hazard := _hazard_on_me()
+	# 對手飄在半空中而且有破綻(例如正在凝聚大招、飛得不夠高):跳上去打他。對手正瞄準著自己要打過來的時候先擋
+	if foe.ai_open() and foe.global_position.y < me.global_position.y - 60.0 and not foe.is_invulnerable() \
+			and not hazard.get("aimed", false):
 		if me.state == Fighter.State.JUMP:
 			if distance < 130.0:
 				_press("attack", TAP)
@@ -117,7 +130,6 @@ func _decide() -> void:
 				_press("dash", TAP)
 			return
 
-	var hazard := _hazard_on_me()
 	if not hazard.is_empty() and roll < DODGE_CHANCE:
 		_dodge(hazard)
 		return
@@ -201,6 +213,31 @@ func _decide() -> void:
 			_move(away, 0.25)
 
 
+## 飛行中:升到夠高的地方、和對手保持一段距離,瞄準著打;該降落的時候按衝刺解除。
+func _fly(distance: float, toward: String, away: String, roll: float) -> void:
+	var me := fighter
+	_release("down")
+	if me.ai_fly_done():
+		_press("dash", TAP)
+		return
+	if me.ai_fly_low():
+		_press("jump", 0.25)
+	if distance < 200.0:
+		# 背後就是場邊的話,從對手頭上飛過去
+		var x := me.global_position.x
+		var cornered := (away == "left" and x < me.arena_min_x + DODGE_ROOM) or (away == "right" and x > me.arena_max_x - DODGE_ROOM)
+		_move(toward if cornered else away, 0.25)
+	elif distance > 420.0:
+		_move(toward, 0.25)
+	if me.state != Fighter.State.JUMP:
+		return
+	if me.ai_wants_attack() and roll < 0.6:
+		_press("attack", TAP)
+	elif roll >= 0.6 and roll < 0.8 and distance <= me.ai_skill_range():
+		_release("up")
+		_press("skill", maxf(TAP, me.ai_skill_hold()))
+
+
 ## 對手放出的範圍攻擊(例如伏魔御廚子的斬擊)中,會打到自己的那一個;沒有就回傳空字典。
 func _hazard_on_me() -> Dictionary:
 	var x := fighter.global_position.x
@@ -214,7 +251,7 @@ func _hazard_on_me() -> Dictionary:
 ## 一整條射線(hazard.block,例如迎面飛來的魔力彈)左右躲不掉,固定用防禦。
 func _dodge(hazard: Dictionary) -> void:
 	var foe := fighter.opponent
-	if hazard.get("block", false) and hazard.time >= RUSH_TIME and absf(foe.global_position.x - fighter.global_position.x) <= RUSH_REACH 			and randf() < RUSH_CHANCE:
+	if hazard.get("block", false) and not hazard.get("aimed", false) and hazard.time >= RUSH_TIME and absf(foe.global_position.x - fighter.global_position.x) <= RUSH_REACH 			and randf() < RUSH_CHANCE:
 		# 射線還要一下子才會過來:趁這個空檔衝向對手
 		_release("down")
 		_release("up")

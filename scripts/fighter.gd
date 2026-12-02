@@ -1185,8 +1185,28 @@ func ai_open() -> bool:
 	return false
 
 
+## 會飛的角色(例如芙莉蓮的飛行魔法)給電腦的提示:
+## ai_wants_fly 是現在該不該按跳躍起飛(在地上先跳、在空中再按一次);ai_flying 是正在飛;
+## ai_fly_done 是該解除飛行了;ai_fly_low 是飛得還不夠高。
+func ai_wants_fly() -> bool:
+	return false
+
+
+func ai_flying() -> bool:
+	return false
+
+
+func ai_fly_done() -> bool:
+	return false
+
+
+func ai_fly_low() -> bool:
+	return false
+
+
 ## 給電腦對手的提示:這個角色放出、即將落在場上的範圍攻擊,讓電腦知道要閃。
 ## 每一項是 {x, half_width, time}:中心位置、半寬、離判定結束還有幾秒。
+## 另外可以帶 unblockable(擋不住,只能走開)、block(一整條射線,要用擋的)、aimed(瞄準著人打的,衝上去也沒用)。
 func ai_hazards() -> Array[Dictionary]:
 	return []
 
