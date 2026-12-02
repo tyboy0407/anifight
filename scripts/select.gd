@@ -663,16 +663,20 @@ func _build_series_row(column: VBoxContainer) -> void:
 	column.add_child(row)
 	var list := GameState.playable_series()
 	_series_cursor = clampi(_series_cursor, 0, list.size() - 1)
+	# 系列多了就把卡片縮窄,整列才不會超出畫面(手機還要扣掉瀏海與圓角)
+	var area := GameState.safe_area(get_viewport())
+	var room := get_viewport().get_visible_rect().size.x - area.x - area.z - 64.0
+	var width := minf(SERIES_CARD_SIZE.x, floorf((room - 24.0 * (list.size() - 1)) / maxi(list.size(), 1)))
 	for slot in list.size():
-		row.add_child(_build_series_card(list[slot], slot))
+		row.add_child(_build_series_card(list[slot], slot, width))
 
 
 ## 系列卡片:露出前幾位角色、系列名稱、角色數。
-func _build_series_card(series_index: int, slot: int) -> PanelContainer:
+func _build_series_card(series_index: int, slot: int, width: float = SERIES_CARD_SIZE.x) -> PanelContainer:
 	var info: Dictionary = GameState.SERIES[series_index]
 	var members := GameState.characters_in(series_index)
 	var card := PanelContainer.new()
-	card.custom_minimum_size = SERIES_CARD_SIZE
+	card.custom_minimum_size = Vector2(width, SERIES_CARD_SIZE.y)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.17, 0.19, 0.28)
 	style.set_corner_radius_all(12)
@@ -693,7 +697,7 @@ func _build_series_card(series_index: int, slot: int) -> PanelContainer:
 	preview.alignment = BoxContainer.ALIGNMENT_CENTER
 	preview.add_theme_constant_override("separation", 0)
 	box.add_child(preview)
-	var slot_width := (SERIES_CARD_SIZE.x - 32.0) / SERIES_PREVIEW
+	var slot_width := (width - 38.0) / SERIES_PREVIEW
 	for index in mini(members.size(), SERIES_PREVIEW):
 		var portrait := Control.new()
 		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -701,7 +705,7 @@ func _build_series_card(series_index: int, slot: int) -> PanelContainer:
 		preview.add_child(portrait)
 		_fill_portrait(portrait, GameState.CHARACTERS[members[index]], slot_width)
 
-	var name_label := _label(info.name, 38)
+	var name_label := _label(info.name, int(round(38.0 * minf(width / SERIES_CARD_SIZE.x, 1.0))))
 	name_label.add_theme_color_override("font_color", (info.color as Color).lightened(0.45))
 	box.add_child(name_label)
 	var count := _label("%d 位角色" % members.size(), 18)

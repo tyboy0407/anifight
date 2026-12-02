@@ -13,6 +13,11 @@ const DODGE_CHANCE := 0.8
 const DODGE_GUARD_CHANCE := 0.5
 const DODGE_MARGIN := 10.0
 const DODGE_ROOM := 200.0  # 離場邊不到這個距離就當作沒有退路
+# 對手正要射出一整條射線(魔力彈、光束):還來得及的話,有時候不防禦、直接衝上去
+const RUSH_TIME := 0.5
+const RUSH_CHANCE := 0.65
+const RUSH_REACH := 240.0   # 一次衝刺到得了的距離;更遠就乖乖防禦
+const PUNISH_REACH := 460.0 # 對手收招的破綻:這個距離內衝上去打
 
 var fighter: Fighter
 var enabled: bool = true
@@ -95,9 +100,33 @@ func _decide() -> void:
 				_press("skill", TAP)
 			return
 
+	# 對手飄在半空中而且有破綻(例如正在凝聚大招):跳上去打他
+	if foe.ai_open() and foe.global_position.y < me.global_position.y - 60.0 and not foe.is_invulnerable():
+		if me.state == Fighter.State.JUMP:
+			if distance < 130.0:
+				_press("attack", TAP)
+			else:
+				_move(toward, 0.2)
+			return
+		if me.is_on_floor() and roll < 0.7:
+			_release("down")
+			_move(toward, 0.3)
+			if distance < 150.0:
+				_press("jump", TAP)
+			elif distance > 300.0:
+				_press("dash", TAP)
+			return
+
 	var hazard := _hazard_on_me()
 	if not hazard.is_empty() and roll < DODGE_CHANCE:
 		_dodge(hazard)
+		return
+	# 對手在地上露出破綻(慢招收招中):衝上去打
+	if hazard.is_empty() and foe.ai_open() and foe.is_on_floor() and distance > CLOSE and distance <= PUNISH_REACH and roll < 0.75:
+		_release("down")
+		_release("up")
+		_move(toward, 0.25)
+		_press("dash", TAP)
 		return
 
 	# 排在「對手無敵就不出招」之前:對手倒地正是放超必殺的好時機
@@ -127,7 +156,7 @@ func _decide() -> void:
 			_move(away, 0.2)
 		return
 
-	if foe.state == Fighter.State.ATTACK and distance < 170.0 and roll < 0.55:
+	if foe.state == Fighter.State.ATTACK and distance < 170.0 and roll < 0.55 and not foe.ai_open():
 		_release("left")
 		_release("right")
 		_press("down", 0.35)
@@ -138,7 +167,7 @@ func _decide() -> void:
 			_press("up", 0.12)
 			_press("skill", maxf(TAP, me.ai_skill2_hold()))
 		elif roll < 0.5 and distance <= me.ai_skill_range():
-			_press("skill", TAP)
+			_press("skill", maxf(TAP, me.ai_skill_hold()))
 		elif roll < 0.6:
 			_move(toward, 0.1)
 			_press("dash", TAP)
@@ -149,14 +178,14 @@ func _decide() -> void:
 			_press("jump", TAP)
 			_move(toward, 0.3)
 		elif roll < 0.22 and distance <= me.ai_skill_range():
-			_press("skill", TAP)
+			_press("skill", maxf(TAP, me.ai_skill_hold()))
 		else:
 			_move(toward, 0.2)
 	else:
 		if roll < 0.44:
 			_press("attack", TAP)
 		elif roll < 0.5 and distance <= me.ai_skill_range():
-			_press("skill", TAP)
+			_press("skill", maxf(TAP, me.ai_skill_hold()))
 		elif roll < 0.6 and not saving and me.ai_skill2_ready() and distance <= me.ai_skill2_range():
 			# 上 + 技能:近身型技能(例如捌)在這個距離才放得出來
 			_press("up", 0.12)
@@ -181,9 +210,18 @@ func _hazard_on_me() -> Dictionary:
 	return {}
 
 
-## 閃避範圍攻擊:防禦撐過去,或是衝刺離開。
+## 閃避範圍攻擊:防禦撐過去,或是衝刺離開。擋不住的(hazard.unblockable)只能離開;
+## 一整條射線(hazard.block,例如迎面飛來的魔力彈)左右躲不掉,固定用防禦。
 func _dodge(hazard: Dictionary) -> void:
-	if fighter.is_on_floor() and randf() < DODGE_GUARD_CHANCE:
+	var foe := fighter.opponent
+	if hazard.get("block", false) and hazard.time >= RUSH_TIME and absf(foe.global_position.x - fighter.global_position.x) <= RUSH_REACH 			and randf() < RUSH_CHANCE:
+		# 射線還要一下子才會過來:趁這個空檔衝向對手
+		_release("down")
+		_release("up")
+		_move("right" if foe.global_position.x > fighter.global_position.x else "left", 0.25)
+		_press("dash", TAP)
+		return
+	if fighter.is_on_floor() and not hazard.get("unblockable", false) and (hazard.get("block", false) or randf() < DODGE_GUARD_CHANCE):
 		_release("left")
 		_release("right")
 		_press("down", hazard.time + 0.05)

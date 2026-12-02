@@ -10,6 +10,7 @@ pixelfx(https://github.com/patch-gg/pixelfx,MIT 授權)是一套用程式畫的�
     assets/naruto_fx/    火影忍者系列角色的特效(苦無、螺旋丸、飛雷神印記、影分身的白煙)
     assets/sasuke_fx/    宇智波佐助的特效(千鳥、雷槍、豪火球、燃燒、麒麟、麻痺)
     assets/jiraiya_fx/   自來也的招式(蛤蟆文太、毛蝟、蛤蟆油與火)
+    assets/frieren_fx/   芙莉蓮的魔法(防禦魔法陣、魔法陣、魔力彈、光束、元素轟炸)
     assets/geto_fx/      夏油傑的咒靈(蜈蚣、鯊魚、漩渦、咒靈衝擊波;青年:飛魚、蠕蟲、魟魚、虹龍)和計量用的咒靈球
 
     python tools/import_pixelfx.py            # 全部重做
@@ -227,6 +228,31 @@ JIRAIYA = {
     "oilfire": dict(id="anifight/toad-oil", opts={"mode": "fire"}, loop=True),
 }
 
+# 芙莉蓮的魔法。光束借用純愛砲的畫法(換成白藍色、細一點),其他都是自己寫的(tools/pixelfx_custom/)
+MANA = ["#141a3c", "#2a3a80", "#4c70c8", "#8cb8f4", "#b8d8ff", "#d8ecff", "#f0f8ff", "#ffffff"]
+FRIEREN = {
+    # 防禦魔法陣:血條下方計量用的一顆(循環)和空位(一格),對齊點在中心
+    "ward": dict(id="anifight/ward", loop=True),
+    "ward_empty": dict(id="anifight/ward", opts={"mode": "empty"}, max_frames=1, loop=True),
+    # 擋下攻擊的那一下:身前亮起一片六角形的魔法板再熄掉(一次)。原點在腳底,面向右
+    "ward_block": dict(id="anifight/ward", opts={"mode": "block"}, max_frames=9, speed=2.0),
+    # 立在法杖前面的小魔法陣(循環,對齊點在中心),以及大招展開在天上的元素魔法陣(循環,對齊點在中心)
+    "circle": dict(id="anifight/spell-circle", loop=True),
+    "sky": dict(id="anifight/spell-circle", opts={"mode": "sky"}, loop=True),
+    # 魔力彈(循環):朝右飛,對齊點在球心
+    "bolt": dict(id="anifight/mana-bolt", loop=True),
+    # 光束(循環):朝右,圖長 200 像素,對齊點在起點;遊戲裡橫向拉到判定的長度。普通攻擊用細的,連續光束魔法用粗的
+    "beam": dict(id="anifight/love-beam", opts={"palette": MANA, "length": 200, "width": 5}, loop=True),
+    "beam_big": dict(id="anifight/love-beam", opts={"palette": MANA, "length": 200, "width": 9}, loop=True),
+    # 元素轟炸:從天上打下來的四種元素(各一次,出現後 0.12 秒打到地面)。原點是落點的地面
+    "fire": dict(id="anifight/element-strike", opts={"mode": "fire"}),
+    "water": dict(id="anifight/element-strike", opts={"mode": "water"}),
+    "thunder": dict(id="anifight/element-strike", opts={"mode": "thunder"}),
+    "wind": dict(id="anifight/element-strike", opts={"mode": "wind"}),
+    # 落點的預告(循環):灰階,由遊戲染成元素的顏色。原點在地面
+    "mark": dict(id="anifight/element-strike", opts={"mode": "mark"}, loop=True),
+}
+
 # 輸出資料夾(assets 底下) -> 裡面有哪些動畫、遊戲裡的顯示倍率
 SETS = {
     "effects_fx": dict(effects=EFFECTS, scale=3.0),
@@ -238,6 +264,7 @@ SETS = {
     "sasuke_fx": dict(effects=SASUKE, scale=3.0),
     "geto_fx": dict(effects=GETO, scale=3.0),
     "jiraiya_fx": dict(effects=JIRAIYA, scale=3.0),
+    "frieren_fx": dict(effects=FRIEREN, scale=3.0),
 }
 
 

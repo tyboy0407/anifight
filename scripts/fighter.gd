@@ -1175,6 +1175,16 @@ func ai_skill2_hold() -> float:
 	return 0.0
 
 
+## 給電腦對手的提示:技能一要按住幾秒(按住會連發的招式用)。預設點一下就好。
+func ai_skill_hold() -> float:
+	return 0.0
+
+
+## 給電腦對手的提示:自己現在是不是有破綻(出手很慢的招式還沒放出來、或正在收招),貼身的對手與其防禦不如直接打。
+func ai_open() -> bool:
+	return false
+
+
 ## 給電腦對手的提示:這個角色放出、即將落在場上的範圍攻擊,讓電腦知道要閃。
 ## 每一項是 {x, half_width, time}:中心位置、半寬、離判定結束還有幾秒。
 func ai_hazards() -> Array[Dictionary]:

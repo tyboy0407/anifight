@@ -233,15 +233,18 @@ const STYLES := [
 		"eye": Color(1.0, 0.82, 0.2), "shoulder_toad": Color(0.45, 0.62, 0.3),
 		"moves": "naruto",
 	},
-	# 芙莉蓮(目前只在故事的對話裡出現):銀白色的長髮、綠色的眼睛、白色的長袍,手上一根法杖。
+	# 芙莉蓮(照使用者給的參考圖):淡紫白色的雙馬尾、尖耳朵、綠色的眼睛;白色的短外套與裙子都滾金邊,
+	# 外套正面一排深色的釦子、腰上一條深色的腰帶;深色的褲襪、棕色的靴子。法杖是紅色的杖身,頂端一彎金色的月牙托著紅寶石。
 	{
 		"id": "frieren",
-		"hair": Color(0.9, 0.92, 0.96), "spiky": false, "blindfold": false, "marks": false,
-		"top": Color(0.94, 0.94, 0.9), "sleeve": Color(0.94, 0.94, 0.9),
-		"pants": Color(0.2, 0.2, 0.26), "sash": Color(0, 0, 0, 0),
-		"long_hair": true, "bangs": true, "robe": Color(0.94, 0.94, 0.9), "eye": Color(0.3, 0.78, 0.62),
-		"sword": true, "staff": true, "blade_length": 16, "blade_width": 2, "blade_color": Color(0.72, 0.56, 0.3),
-		"guard_color": Color(0.8, 0.22, 0.26),
+		"hair": Color(0.93, 0.92, 0.98), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.97, 0.97, 0.98), "sleeve": Color(0.97, 0.97, 0.98),
+		"pants": Color(0.24, 0.24, 0.29), "sash": Color(0, 0, 0, 0),
+		"bangs": true, "eye": Color(0.16, 0.68, 0.46),
+		"twin_tails": true, "elf_ears": true, "trim": Color(0.9, 0.74, 0.3),
+		"skirt": Color(0.97, 0.97, 0.98), "boots": Color(0.6, 0.4, 0.27),
+		"sword": true, "wand": true, "blade_color": Color(0.66, 0.2, 0.22), "guard_color": Color(0.8, 0.22, 0.26),
+		"moves": "frieren",
 	},
 ]
 
@@ -1058,6 +1061,61 @@ func _geto_young_animations() -> Array:
 	]
 
 
+## 芙莉蓮專用的動作:魔法使的站姿(站直、法杖立在身前),普通攻擊與招式都是舉著法杖施法。
+func _frieren_animations() -> Array:
+	var generic := {}
+	for animation: Dictionary in _animations():
+		generic[animation.name] = animation
+	# 站直:法杖立在身前,另一隻手垂在身側
+	var upper := {"head": v(24, 12), "neck": v(24, 18), "hip": v(24, 31),
+		"hand_f": v(31, 23), "elbow_f": v(30, 27), "hand_b": v(21, 30), "elbow_b": v(21, 25)}
+	var stand := upper.merged({"foot_b": v(22, 46), "knee_b": v(22, 39), "foot_f": v(27, 46), "knee_f": v(27, 39)})
+	var idle: Array = [pose(stand), pose(stand.merged({"head": v(24, 13), "neck": v(24, 19), "hand_f": v(31, 24), "elbow_f": v(30, 28)}, true)),
+		pose(stand.merged({"head": v(24, 13), "neck": v(24, 19), "hand_f": v(31, 24), "elbow_f": v(30, 28), "hand_b": v(21, 31)}, true)), pose(stand)]
+	var walk: Array = []
+	for frame: Dictionary in generic.walk.frames:
+		# 腳步照舊但跨得小一點,上半身換成拿法杖的樣子
+		var step := frame.duplicate()
+		for joint: String in ["foot_b", "knee_b", "foot_f", "knee_f"]:
+			var at: Vector2i = step[joint]
+			step[joint] = Vector2i(24 + int(round((at.x - 24) * 0.6)), at.y)
+		walk.append(step.merged(upper, true))
+	# 普通攻擊第一下:法杖往前一指,在杖尖前面畫出魔法陣
+	var ready := stand.merged({"hand_f": v(29, 20), "elbow_f": v(27, 25)}, true)
+	var point := stand.merged({"head": v(25, 12), "neck": v(25, 18), "hand_f": v(30, 21), "elbow_f": v(27, 24), "hand_b": v(20, 28), "elbow_b": v(20, 24)}, true)
+	# 第二下:雙手握著法杖往前推,整個人往前壓,射出光束
+	var brace := {"head": v(26, 13), "neck": v(25, 19), "hip": v(24, 31), "hand_f": v(30, 22), "elbow_f": v(26, 23),
+		"hand_b": v(25, 24), "elbow_b": v(22, 26), "foot_b": v(17, 46), "knee_b": v(20, 39), "foot_f": v(29, 46), "knee_f": v(28, 39)}
+	# 施法:法杖斜斜舉向前上方
+	var chant := stand.merged({"hand_f": v(33, 16), "elbow_f": v(29, 21), "hand_b": v(19, 27), "elbow_b": v(20, 23)}, true)
+	# 魔力解放:仰頭,法杖直直舉高,另一隻手張開
+	var release := stand.merged({"head": v(24, 11), "neck": v(24, 18), "hand_f": v(30, 20), "elbow_f": v(30, 25),
+		"hand_b": v(14, 24), "elbow_b": v(18, 23)}, true)
+	# 飄在半空:腳尖垂下來,法杖高舉
+	var hover := {"head": v(24, 12), "neck": v(24, 18), "hip": v(24, 31), "hand_f": v(31, 20), "elbow_f": v(31, 25),
+		"hand_b": v(15, 22), "elbow_b": v(19, 22), "foot_b": v(22, 45), "knee_b": v(23, 39), "foot_f": v(26, 46), "knee_f": v(27, 40)}
+	return [
+		{"name": "idle", "fps": 4, "loop": true, "frames": idle},
+		{"name": "walk", "fps": 10, "loop": true, "frames": walk},
+		{"name": "guard", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(23, 14), "neck": v(23, 20), "hip": v(23, 32), "hand_f": v(31, 20), "elbow_f": v(30, 25), "hand_b": v(27, 24), "elbow_b": v(24, 27)}, true)),
+		]},
+		{"name": "attack1", "fps": 10, "loop": false, "frames": [pose(ready), pose(point), pose(point.merged({"hand_f": v(31, 21)}, true)), pose(point)]},
+		{"name": "attack2", "fps": 10, "loop": false, "frames": [pose(point), pose(brace), pose(brace.merged({"hand_f": v(31, 22), "hand_b": v(26, 24)}, true)), pose(brace)]},
+		{"name": "air_attack", "fps": 8, "loop": false, "frames": [
+			pose({"head": v(23, 12), "neck": v(23, 18), "hip": v(24, 29), "foot_f": v(28, 40), "knee_f": v(29, 35), "foot_b": v(21, 41), "knee_b": v(20, 36),
+				"hand_f": v(35, 27), "elbow_f": v(30, 23), "hand_b": v(17, 22), "elbow_b": null}),
+		]},
+		{"name": "cast", "fps": 8, "loop": false, "frames": [pose(ready), pose(chant), pose(chant.merged({"hand_f": v(34, 15)}, true))]},
+		{"name": "special", "fps": 12, "loop": false, "frames": [pose(point), pose(brace), pose(brace), pose(point)]},
+		{"name": "release", "fps": 8, "loop": false, "frames": [pose(chant), pose(release), pose(release.merged({"hand_f": v(30, 19)}, true))]},
+		# 連續光束魔法:詠唱的姿勢、射出光束的姿勢(施法中會停在第一格)
+		{"name": "chant", "fps": 4, "loop": true, "frames": [pose(chant), pose(chant.merged({"hand_f": v(34, 15)}, true))]},
+		{"name": "beam", "fps": 8, "loop": true, "frames": [pose(brace), pose(brace.merged({"hand_f": v(31, 22), "hand_b": v(26, 24)}, true))]},
+		{"name": "float", "fps": 3, "loop": true, "frames": [pose(hover), pose(hover.merged({"hand_f": v(31, 19), "hand_b": v(15, 21)}, true))]},
+	]
+
+
 ## 壓低身體、雙手垂在身前的站姿(尾獸爆走):把通用的站立與走路換成這個上半身,腳的動作照舊。
 func _hunch(animations: Array) -> void:
 	var upper := {"head": v(29, 17), "neck": v(27, 22), "hip": v(23, 32),
@@ -1092,6 +1150,7 @@ func _animations_for(style: Dictionary) -> Array:
 		"yuta": extras = _yuta_animations()
 		"geto": extras = _geto_animations()
 		"geto_young": extras = _geto_young_animations()
+		"frieren": extras = _frieren_animations()
 	for extra: Dictionary in extras:
 		var replaced := false
 		for index in animations.size():
@@ -1161,6 +1220,8 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_long_hair(shoulder, p.hip, _style.hair)
 	_draw_limb(p.hip + Vector2i(-1, 0), p.get("knee_b"), p.foot_b, pants.darkened(1.0 - BACK_SHADE), 3)
 	_fill(p.foot_b + Vector2i(-1, -1), Vector2i(4, 2), _foot_color().darkened(1.0 - BACK_SHADE) if _style.get("barefoot", false) else SHOE)
+	if _style.has("boots"):
+		_draw_boot(p.hip, p.get("knee_b"), p.foot_b, (_style.boots as Color).darkened(1.0 - BACK_SHADE))
 
 	# 軀幹:背側一條陰影、胸前一條受光,看起來才有厚度
 	var top: Color = _style.top
@@ -1202,6 +1263,19 @@ func _draw_figure(p: Dictionary) -> void:
 		_fill(shoulder + Vector2i(-2, -5), Vector2i(1, 1), toad.lightened(0.5))
 		_fill(shoulder + Vector2i(-5, -2), Vector2i(4, 1), toad.darkened(0.3))
 	_fill(p.neck + Vector2i(-1, -1), Vector2i(3, 2), _skin())
+	if _style.has("trim"):
+		# 滾金邊的短外套:領口一圈金色、正面一條金色的門襟上兩顆深色的釦子、下襬一道金邊,底下是深色的腰帶
+		var gold: Color = _style.trim
+		var dark := Color(0.2, 0.2, 0.24)
+		_fill(p.neck + Vector2i(-2, 1), Vector2i(5, 1), gold)
+		var placket_from := Vector2(shoulder + Vector2i(2, 2))
+		var placket_to := Vector2(p.hip + Vector2i(2, -5))
+		_draw_line(Vector2i(placket_from), Vector2i(placket_to), gold, 1)
+		_plot(Vector2i(placket_from.lerp(placket_to, 0.3).round()), dark)
+		_plot(Vector2i(placket_from.lerp(placket_to, 0.75).round()), dark)
+		_fill(p.hip + Vector2i(-3, -4), Vector2i(7, 1), gold)
+		_fill(p.hip + Vector2i(-3, -3), Vector2i(7, 2), dark)
+		_plot(p.hip + Vector2i(1, -3), Color(0.62, 0.62, 0.66))
 	if _style.get("collar", false):
 		# 制服的高領,遮住脖子的下半截
 		_fill(p.neck + Vector2i(-2, 0), Vector2i(5, 1), top.lightened(0.12))
@@ -1215,16 +1289,48 @@ func _draw_figure(p: Dictionary) -> void:
 		_fill(p.neck + Vector2i(-6, -2), Vector2i(3, 4), _style.hood)
 
 	_draw_head(p.head)
+	if _style.get("twin_tails", false):
+		# 雙馬尾:從頭頂後側一路垂到腰,方向跟著軀幹(倒地時跟著攤開);髮根在頭頂鼓起一小團。
+		# 另一側的馬尾只從後面露出一道比較暗的邊
+		var along := Vector2(p.hip - shoulder)
+		along = along.normalized() if along.length() > 0.5 else Vector2.DOWN
+		var behind := Vector2(-along.y, along.x)
+		var hair: Color = _style.hair
+		var root: Vector2i = p.head + Vector2i((behind * 5.0 - along * 3.0).round())
+		var tip: Vector2i = p.head + Vector2i((behind * 6.0 + along * 15.0).round())
+		_draw_line(root + Vector2i((behind * 2.0 + along * 2.0).round()), tip + Vector2i((behind * 2.0 - along * 1.0).round()), hair.darkened(0.2), 1)
+		_draw_line(root, tip, hair, 3)
+		_draw_line(root + Vector2i((behind * 1.0 + along * 2.0).round()), tip + Vector2i((behind * 1.0).round()), hair.darkened(0.1), 1)
+		_fill(p.head + Vector2i((behind * 4.0 - along * 6.0).round()) + Vector2i(-1, 0), Vector2i(3, 2), hair)
+		_plot(tip + Vector2i((along * 2.0).round()), hair)
+	if _style.get("elf_ears", false):
+		# 精靈的尖耳朵:從臉頰旁往後伸出去,蓋在頭髮上;耳垂掛著一顆金色的耳環
+		var ear := _skin().darkened(0.07)
+		for point: Vector2i in [Vector2i(-1, 0), Vector2i(-2, 0), Vector2i(-3, 0), Vector2i(-2, -1), Vector2i(-3, -1), Vector2i(-4, -1), Vector2i(-5, -1),
+				Vector2i(-5, -2), Vector2i(-6, -2), Vector2i(-7, -2), Vector2i(-7, -3)]:
+			_plot(p.head + point, ear)
+		_plot(p.head + Vector2i(-2, 1), _skin().darkened(0.2))
+		_plot(p.head + Vector2i(-4, 0), _skin().darkened(0.2))
+		_plot(p.head + Vector2i(-1, 2), Color(0.9, 0.74, 0.3))
 
 	# 近側的手腳
 	_draw_limb(p.hip + Vector2i(1, 0), p.get("knee_f"), p.foot_f, pants, 3)
 	_fill(p.foot_f + Vector2i(-1, -1), Vector2i(4, 2), _foot_color())
 	_plot(p.foot_f + Vector2i(1, -1), _foot_color().lightened(0.3))  # 鞋尖的反光
+	if _style.has("boots"):
+		_draw_boot(p.hip, p.get("knee_f"), p.foot_f, _style.boots)
 	if _style.has("robe"):
 		_draw_robe(p, _style.robe)
+	if _style.has("skirt"):
+		_draw_skirt(p, _style.skirt, _style.get("trim", (_style.skirt as Color).darkened(0.3)))
 	_draw_limb(shoulder, p.get("elbow_f"), p.hand_f, sleeve, 3)
 	# 近側手臂下緣的陰影
 	_draw_limb(shoulder + Vector2i(0, 1), _below(p.get("elbow_f")), p.hand_f + Vector2i(0, 1), sleeve.darkened(0.22), 1)
+	if _style.has("trim"):
+		# 袖口的金邊
+		var arm_from: Vector2i = p.get("elbow_f", shoulder)
+		var cuff := Vector2i(Vector2(arm_from).lerp(Vector2(p.hand_f), 0.62).round())
+		_fill(cuff + Vector2i(-1, -1), Vector2i(2, 3), _style.trim)
 	if blade_in_hand:
 		_draw_sword(p.get("elbow_f", shoulder), p.hand_f)
 	if not p.get("pocket_f", false):
@@ -1273,6 +1379,31 @@ func _draw_robe(p: Dictionary, robe: Color) -> void:
 			_plot(end + Vector2i(tatter.round()), color)
 	# 腰上繫著的繩子
 	_fill(p.hip + Vector2i(-3, -3), Vector2i(7, 1), robe.darkened(0.5))
+
+
+## 靴子:蓋住小腿的下半截與腳掌,靴口一道比較亮的邊。
+func _draw_boot(hip: Vector2i, knee: Variant, foot: Vector2i, color: Color) -> void:
+	var top: Vector2i = knee if knee != null else Vector2i(((Vector2(hip) + Vector2(foot)) / 2.0).round())
+	var cuff := Vector2i(Vector2(top).lerp(Vector2(foot), 0.5).round())
+	_draw_line(cuff, foot + Vector2i(0, -1), color, 3)
+	_fill(foot + Vector2i(-1, -1), Vector2i(4, 2), color.darkened(0.15))
+	_fill(cuff + Vector2i(-1, -1), Vector2i(3, 1), color.lightened(0.18))
+
+
+## 短裙:從腰蓋到兩邊大腿的一半多,下襬一道滾邊。
+func _draw_skirt(p: Dictionary, cloth: Color, hem: Color) -> void:
+	for side: String in ["b", "f"]:
+		var foot: Vector2i = p["foot_" + side]
+		var knee: Variant = p.get("knee_" + side)
+		var thigh: Vector2i = knee if knee != null else Vector2i(((Vector2(p.hip) + Vector2(foot)) / 2.0).round())
+		var end := Vector2i(Vector2(p.hip).lerp(Vector2(thigh), 0.5).round())
+		var shade := 0.2 if side == "b" else 0.0
+		_draw_line(p.hip, end, cloth.darkened(shade), 5)
+		var down := Vector2(end - p.hip)
+		down = down.normalized() if down.length() > 0.5 else Vector2.DOWN
+		var across := Vector2(-down.y, down.x)
+		_draw_line(end + Vector2i((down * 2.0 - across * 2.0).round()), end + Vector2i((down * 2.0 + across * 2.0).round()), hem.darkened(shade), 1)
+	_fill(p.hip + Vector2i(-2, -1), Vector2i(5, 2), cloth)
 
 
 ## 手臂上的膿疱:上臂一顆、前臂兩顆。
@@ -1331,6 +1462,23 @@ func _draw_sword(arm_from: Vector2i, hand: Vector2i) -> void:
 	if direction.length() < 0.5:
 		direction = Vector2.RIGHT
 	direction = direction.normalized()
+	if _style.get("wand", false):
+		# 法杖:長長的杖身握在中段偏下;頂端一彎金色的月牙,開口朝前,中間托著一顆紅寶石
+		var shaft: Color = _style.get("blade_color", Color(0.66, 0.2, 0.22))
+		var gold := Color(0.95, 0.82, 0.4)
+		var gem: Color = _style.get("guard_color", Color(0.8, 0.22, 0.26))
+		var side := direction.orthogonal()
+		var tip := Vector2(hand) + direction * 13.0
+		_draw_line(hand - Vector2i((direction * 8.0).round()), Vector2i(tip.round()), shaft, 1)
+		_plot(hand - Vector2i((direction * 9.0).round()), gold)
+		for arc: Vector2 in [side * 1.0, side * 2.0 + direction * 1.0, side * 3.0 + direction * 2.0, side * 3.0 + direction * 3.0, side * 2.0 + direction * 5.0,
+				-side * 1.0, -side * 2.0 + direction * 1.0, -side * 3.0 + direction * 2.0, -side * 3.0 + direction * 3.0, -side * 2.0 + direction * 5.0, Vector2.ZERO]:
+			_plot(Vector2i((tip + arc).round()), gold)
+		var heart := Vector2i((tip + direction * 3.0).round())
+		_fill(heart + Vector2i(-1, -1), Vector2i(3, 3), gem)
+		_plot(heart + Vector2i(-1, -1), gem.lightened(0.45))
+		_plot(heart + Vector2i(1, 1), gem.darkened(0.25))
+		return
 	if _style.get("staff", false):
 		# 三節棍:握著中間那一節,三節之間用深色的環扣連著;後面那一節往手肘的方向垂
 		var wood: Color = _style.get("blade_color", Color(0.8, 0.2, 0.2))

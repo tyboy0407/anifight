@@ -17,6 +17,7 @@ const SERIES: Array[Dictionary] = [
 	{"id": "jjk", "name": "咒術迴戰", "color": Color(0.5, 0.42, 0.95)},
 	{"id": "naruto", "name": "火影忍者", "color": Color(1.0, 0.6, 0.2)},
 	{"id": "tokyo_ghoul", "name": "東京喰種", "color": Color(0.9, 0.2, 0.26)},
+	{"id": "frieren", "name": "葬送的芙莉蓮", "color": Color(0.5, 0.82, 0.74)},
 ]
 
 ## 新增角色時在這裡加一筆。series 是所屬系列的 id(見 SERIES);skills 依序是:技能、上+技能、超必殺。
@@ -167,6 +168,24 @@ const CHARACTERS: Array[Dictionary] = [
 		"skills": ["螺旋丸(1格)/大玉螺旋丸", "毛蝟(2格)/蛤蟆油炎彈", "仙人模式(5格)/超大玉螺旋丸(4格)"],
 		"summary": "氣量上限 5 格\n仙人能量:在場與打中累積\n滿了放大招:進入仙人模式\n持續 40 秒,速攻跳 +20%\n三招與普攻都換成仙人版\n毛蝟:2 秒無敵,尖刺反擊\n蛤蟆油:再按一次點火燒傷\n超大玉:擋不住、必定破壁\n追擊時血 5% 以下:斬殺",
 	},
+	{
+		"name": "芙莉蓮",
+		"series": "frieren",
+		"scene": "res://scenes/characters/frieren.tscn",
+		"sprites": "res://assets/characters/frieren",
+		"hair": Color(0.9, 0.92, 0.96),
+		"skills": ["連續光束魔法(1~5格)", "魔力解放(冷卻25秒)", "元素轟炸(6格)"],
+		"summary": "氣量上限 10 格
+防禦魔法:自動擋下攻擊
+開場 3 個,每 12 秒 +1
+最多 8 個,整場延續
+普攻:魔力彈接光束
+連續光束:按住連射 5 道
+魔力解放:恢復 5 格氣
+下一招傷害 +30%
+元素轟炸:詠唱 3 秒
+轟炸 8 秒,擋不住",
+	},
 ]
 
 ## 雙方選到的角色索引。直接執行對戰場景時使用這組預設值。
@@ -199,7 +218,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 9
+const NET_VERSION := 10
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,
