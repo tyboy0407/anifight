@@ -84,6 +84,11 @@ class Fish:
 	var move: AttackData
 
 
+## 故事模式裡咒靈會沉下去叫不動、再一隻一隻叫醒(見 apply_story);一般對戰是全部都會。
+const STORY_ABILITIES: Array[String] = ["worm", "ray", "dragon"]
+
+var _abilities: Array[String] = STORY_ABILITIES.duplicate()
+
 var _heavy_move: AttackData
 var _volley_move: AttackData
 var _volley_last_move: AttackData
@@ -145,6 +150,25 @@ func _slash_effect() -> String:
 	return "swish"
 
 
+## 故事模式:只叫得動已經醒來的咒靈。
+func apply_story(setup: Dictionary) -> void:
+	super(setup)
+	if setup.has("abilities"):
+		_abilities.assign(setup.abilities)
+
+
+func _knows(ability: String) -> bool:
+	return _abilities.has(ability)
+
+
+func action_available(key: String) -> bool:
+	match key:
+		"skill": return _knows("worm")
+		"skill2": return _knows("ray")
+		"super": return _knows("dragon")
+	return true
+
+
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_young()
 	super(spawn_position, spawn_facing)
@@ -183,12 +207,12 @@ func _physics_process(delta: float) -> void:
 
 func _try_character_actions() -> bool:
 	if _super_pressed() and energy < super_cost():
-		# 虹龍放不出來(氣或咒靈不夠):把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
+		# 虹龍放不出來(氣或咒靈不夠、還沒醒):把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
 		_buffer.erase("special")
 		_buffer.erase("super")
 		return false
 	if _skill2_pressed():
-		if _stock >= 1 and not _riding and _barrage_left <= 0 and _spend_energy(RAY_COST):
+		if _knows("ray") and _stock >= 1 and not _riding and _barrage_left <= 0 and _spend_energy(RAY_COST):
 			_use_stock(1)
 			_start_ray()
 			return true
@@ -197,7 +221,7 @@ func _try_character_actions() -> bool:
 		_buffer.erase("skill2")
 		return false
 	if _skill1_pressed():
-		if _stock >= 1 and not _worm_pending and _spend_energy(WORM_COST):
+		if _knows("worm") and _stock >= 1 and not _worm_pending and _spend_energy(WORM_COST):
 			_use_stock(1)
 			_start_worm()
 			return true
@@ -206,7 +230,7 @@ func _try_character_actions() -> bool:
 
 ## 超必殺要 4 格氣加 1 顆咒靈;正在放、騎著魟魚的時候放不出來。
 func super_cost() -> int:
-	return DRAGON_COST if _stock >= 1 and _dragon == Dragon.NONE and not _riding else max_energy + 1
+	return DRAGON_COST if _knows("dragon") and _stock >= 1 and _dragon == Dragon.NONE and not _riding else max_energy + 1
 
 
 ## 觸控按鈕上的倒數:騎著魟魚時,招式二顯示還能騎多久。
@@ -238,6 +262,8 @@ func _start_attack(move: AttackData, combo_step: int) -> void:
 func _tick_volley() -> void:
 	if state != State.ATTACK or _move != _heavy_move:
 		return
+	if _abilities.is_empty():
+		return  # 故事模式:咒靈全都叫不動的時候,第四下只有那一記重拳
 	while _volley_fired < VOLLEY_HEIGHTS.size() and _state_time >= VOLLEY_AT + VOLLEY_GAP * _volley_fired:
 		var last := _volley_fired == VOLLEY_HEIGHTS.size() - 1
 		var from := global_position + Vector2(facing * 44.0, VOLLEY_HEIGHTS[_volley_fired])

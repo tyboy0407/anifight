@@ -160,6 +160,7 @@ var _strike_hit_amp: AttackData
 var _sky_node: Node2D
 var _motes: Array[ColorRect] = []
 
+var _story_flight := true        # 故事模式:這一場會不會用飛行魔法(見 apply_story)
 var _flying := false
 var _fly_drain := 0.0            # 還沒扣掉的零頭(氣量是整數)
 var _fly_rise := 0.0
@@ -716,7 +717,13 @@ func flying() -> bool:
 
 
 func _can_fly() -> bool:
-	return puppet_of == null and not _flying and _bomb == Bomb.NONE and energy >= FLY_MIN
+	return puppet_of == null and _story_flight and not _flying and _bomb == Bomb.NONE and energy >= FLY_MIN
+
+
+## 故事模式:{"flight": false} 是這一場不用飛行魔法(主角只有拳腳、打不到天上的時候)。
+func apply_story(setup: Dictionary) -> void:
+	super(setup)
+	_story_flight = bool(setup.get("flight", true))
 
 
 func _start_flight() -> void:

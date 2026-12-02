@@ -133,9 +133,14 @@ func _show_pick() -> void:
 	row.add_theme_constant_override("separation", 24)
 	column.add_child(row)
 	_pick_cards.clear()
+	# 故事多了就把卡片縮窄,整列才不會超出畫面(手機還要扣掉瀏海與圓角)
+	var count := StoryData.STORIES.size() + 1
+	var area := GameState.safe_area(get_viewport())
+	var room := get_viewport().get_visible_rect().size.x - area.x - area.z - 64.0
+	var width := minf(PICK_CARD_SIZE.x, floorf((room - 24.0 * (count - 1)) / count))
 	for index in StoryData.STORIES.size():
-		row.add_child(_build_pick_card(index))
-	row.add_child(_build_coming_card())
+		row.add_child(_build_pick_card(index, width))
+	row.add_child(_build_coming_card(width))
 	column.add_child(_label("" if GameState.touch_enabled else "J 確認      Esc 回主選單", 16, 0.6))
 	_refresh_cursor()
 
@@ -147,12 +152,12 @@ func _story_index(story_id: String) -> int:
 	return -1
 
 
-func _build_pick_card(index: int) -> PanelContainer:
+func _build_pick_card(index: int, width: float) -> PanelContainer:
 	var entry: Dictionary = StoryData.STORIES[index]
 	var progress := StorySave.load_progress(str(entry.id))
 	var total := StoryData.stages(str(entry.id)).size()
 	var card := _panel(PANEL_COLOR, 12, 16)
-	card.custom_minimum_size = PICK_CARD_SIZE
+	card.custom_minimum_size = Vector2(width, PICK_CARD_SIZE.y)
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.gui_input.connect(_on_pick_card_input.bind(index))
 	var box := VBoxContainer.new()
@@ -160,14 +165,14 @@ func _build_pick_card(index: int) -> PanelContainer:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 8)
 	card.add_child(box)
-	box.add_child(_portrait(str(entry.id), Vector2(PICK_CARD_SIZE.x - 32, 140)))
+	box.add_child(_portrait(str(entry.id), Vector2(width - 32, 140)))
 	box.add_child(_label(str(entry.character), 30))
 	var title := _label("《%s》" % entry.title, 24)
 	title.add_theme_color_override("font_color", GOLD)
 	box.add_child(title)
 	var tagline := _label(str(entry.tagline), 16, 0.8)
 	tagline.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	tagline.custom_minimum_size.x = PICK_CARD_SIZE.x - 32
+	tagline.custom_minimum_size.x = width - 32
 	box.add_child(tagline)
 	var state := "Lv.%d      進度 %d / %d" % [progress.level, mini(int(progress.cleared), total), total]
 	box.add_child(_label(state if int(progress.cleared) > 0 or int(progress.level) > 1 else "尚未開始", 18, 0.9))
@@ -176,9 +181,9 @@ func _build_pick_card(index: int) -> PanelContainer:
 
 
 ## 還沒做的角色:一張暗的卡片。
-func _build_coming_card() -> PanelContainer:
+func _build_coming_card(width: float) -> PanelContainer:
 	var card := _panel(Color(0.12, 0.13, 0.19), 12, 16)
-	card.custom_minimum_size = PICK_CARD_SIZE
+	card.custom_minimum_size = Vector2(width, PICK_CARD_SIZE.y)
 	card.modulate = Color(1, 1, 1, 0.6)
 	var box := VBoxContainer.new()
 	box.alignment = BoxContainer.ALIGNMENT_CENTER

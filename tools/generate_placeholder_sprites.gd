@@ -185,6 +185,15 @@ const STYLES := [
 		"hag_hair": true, "tusks": Color(0.96, 0.94, 0.82), "pox": Color(0.8, 0.2, 0.42),
 		"robe": Color(0.4, 0.14, 0.18), "barefoot": true, "hunched": true,
 	},
+	# 寶箱怪(夏油傑故事 1-1 的對手):一口長了牙的寶箱。木頭箱身、金色的包邊與鎖頭,
+	# 蓋子掀開是上下兩排白牙和一條舌頭。不照人形畫(見 _draw_chest)。
+	{
+		"id": "mimic",
+		"hair": Color(0.56, 0.36, 0.2), "spiky": false, "blindfold": false, "marks": false,
+		"top": Color(0.56, 0.36, 0.2), "sleeve": Color(0.56, 0.36, 0.2),
+		"pants": Color(0.36, 0.22, 0.13), "sash": Color(0, 0, 0, 0),
+		"chest": true,
+	},
 	# 夏油傑:黑色長髮在腦後綁成丸子頭、額前垂下一綹瀏海,黑色的僧袍斜披著金色的袈裟,
 	# 手上拿著紅色的三節棍「游雲」。有自己的出招動作(見 _geto_animations)。
 	{
@@ -1205,7 +1214,71 @@ func _skin() -> Color:
 	return _style.get("skin", SKIN)
 
 
+## 寶箱怪:不照人形畫。箱子的位置跟著腰走(跳起來、被打飛都跟著動);鉸鏈在背後,
+## 前手伸得越出去蓋子掀得越開;身體打橫(被打飛、倒地)的時候蓋子整個掀開。
+func _draw_chest(p: Dictionary) -> void:
+	var wood: Color = _style.top
+	var dark: Color = _style.pants
+	var gold := Color(0.92, 0.76, 0.3)
+	var inside := Color(0.3, 0.05, 0.1)
+	var tooth := Color(0.97, 0.96, 0.9)
+	var tongue := Color(0.92, 0.38, 0.48)
+	var open := clampf(float(p.hand_f.x - 32) / 8.0, 0.0, 1.0)
+	if absi(p.neck.y - p.hip.y) < 6:
+		open = 1.0
+	var gap := 1 + roundi(open * 8.0)
+	var width := 28
+	var body := 13
+	var lid := 8
+	var left: int = clampi(p.hip.x - 14, 2, CELL.x - width - 4)
+	# 走路時抬起腳的那幾格,箱子跟著往上蹦一下
+	var hop: int = clampi((CELL.y - 2) * 2 - p.foot_b.y - p.foot_f.y, 0, 6) / 2
+	var bottom: int = mini(p.hip.y + 15, CELL.y - 2) - hop
+	var body_top := bottom - body + 1
+	# 箱身:木板、底下一道陰影、兩側與箱口的金色包邊、正面一個鎖頭
+	_fill(Vector2i(left, body_top), Vector2i(width, body), wood)
+	_fill(Vector2i(left + 2, body_top + 6), Vector2i(width - 4, 1), dark)
+	_fill(Vector2i(left, bottom - 1), Vector2i(width, 2), dark)
+	_fill(Vector2i(left, body_top), Vector2i(2, body), gold)
+	_fill(Vector2i(left + width - 2, body_top), Vector2i(2, body), gold)
+	_fill(Vector2i(left, body_top), Vector2i(width, 1), gold)
+	_fill(Vector2i(left + width / 2 - 2, body_top + 2), Vector2i(4, 4), gold)
+	_fill(Vector2i(left + width / 2 - 1, body_top + 3), Vector2i(2, 2), dark)
+	# 蓋子:靠背後(左邊)的鉸鏈往上掀,越前面抬得越高;蓋子和箱身之間是嘴
+	for column in width:
+		var x := left + column
+		var lift := roundi(gap * float(column) / float(width - 1))
+		var lid_bottom := body_top - lift - 1
+		var rounded := 1 if column < 2 or column >= width - 2 else 0
+		for row in range(rounded, lid):
+			var color := wood.lightened(0.12)
+			if row == lid - 1 or column < 2 or column >= width - 2:
+				color = gold
+			elif row == rounded:
+				color = wood.lightened(0.28)
+			elif row == 4:
+				color = dark
+			_plot(Vector2i(x, lid_bottom - (lid - 1 - row)), color)
+		for row in lift:
+			_plot(Vector2i(x, body_top - 1 - row), inside)
+		if lift >= 3:
+			if column % 4 == 1:
+				_plot(Vector2i(x, body_top - lift), tooth)
+				_plot(Vector2i(x, body_top - lift + 1), tooth)
+			elif column % 4 == 3:
+				_plot(Vector2i(x, body_top - 1), tooth)
+				_plot(Vector2i(x, body_top - 2), tooth)
+	# 舌頭:嘴張得夠大才伸出來,垂在箱子前面
+	if gap >= 5:
+		var root := Vector2i(left + width - 9, body_top - 2)
+		_draw_line(root, Vector2i(left + width + 1, body_top - 1), tongue, 2)
+		_draw_line(Vector2i(left + width + 1, body_top - 1), Vector2i(left + width + 2, body_top + 3), tongue, 2)
+
+
 func _draw_figure(p: Dictionary) -> void:
+	if _style.get("chest", false):
+		_draw_chest(p)
+		return
 	var shoulder: Vector2i = p.neck + Vector2i(0, 2)
 	var sleeve: Color = _style.sleeve
 	var pants: Color = _style.pants
