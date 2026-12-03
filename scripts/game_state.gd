@@ -211,6 +211,11 @@ static var story_fight: Dictionary = {}
 ## 故事模式那一場打完的結果:"win"、"lose"(輸了或中途離開);故事畫面讀完就清掉。
 static var story_result := ""
 
+## 牌位模式:從主選單進了牌位模式(選角畫面只選自己的角色,對手隨機配)。回到主選單就關掉。
+static var ranked := false
+## 牌位模式正在打的那一場(Ranked.fight_setup() 產生:rating、cpu、foe_setup);空的就是不在牌位賽裡。
+static var ranked_fight: Dictionary = {}
+
 ## 只有觸控按鈕會用到的動作:一顆按鈕直接放出鍵盤上要搭配方向鍵的招式。
 const DIRECT_ACTIONS: Array[String] = ["skill2", "super", "teleport"]
 static var _initialized: bool = false

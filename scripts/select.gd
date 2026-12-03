@@ -81,6 +81,9 @@ func _ready() -> void:
 			GameState.menu_notice = "對手已離線"
 			_starting = true
 			get_tree().change_scene_to_file.call_deferred(GameState.MENU_SCENE)
+	if GameState.ranked:
+		GameState.cpu_enabled = true  # 牌位模式的對手一定是電腦
+		GameState.ranked_fight = {}
 	_cursor = GameState.selection.duplicate()
 	for player_index in 2:
 		_form[player_index] = GameState.forms[player_index] if GameState.forms[player_index] < GameState.form_count(_cursor[player_index]) else 0
@@ -121,7 +124,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_form_popup()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1 \
-			and not GameState.touch_enabled and _net == null:
+			and not GameState.touch_enabled and _net == null and not GameState.ranked:
 		GameState.cpu_enabled = not GameState.cpu_enabled
 		_confirmed[1] = false
 		Sfx.play("ui_move")
@@ -347,6 +350,8 @@ func _fit_strip() -> void:
 func _pick_target() -> int:
 	if _net != null:
 		return GameState.local_player()
+	if GameState.ranked:
+		return 0  # 牌位模式只選自己的角色
 	return 1 if _confirmed[0] else 0
 
 
@@ -389,6 +394,10 @@ func _cycle_form(target: int, step: int) -> void:
 
 
 func _try_start() -> void:
+	if GameState.ranked and _net == null:
+		if _confirmed[0] and not _starting:
+			_start_ranked()
+		return
 	if not (_confirmed[0] and _confirmed[1]) or _starting:
 		return
 	if _net != null:
@@ -409,6 +418,20 @@ func _start_fight() -> void:
 	_status_label.text = "對戰開始!  %s  VS  %s" % [_picked_name(0), _picked_name(1)]
 	Sfx.play("ui_start")
 	await get_tree().create_timer(CONFIRM_DELAY).timeout
+	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
+
+
+## 牌位模式:自己的角色選好了,隨機配一位電腦對手(強度看現在的牌位),停一下讓人看清楚對手是誰再開打。
+func _start_ranked() -> void:
+	_starting = true
+	var state := Ranked.load_state()
+	var foe := Ranked.pick_foe(state.last_foe)
+	GameState.selection = [_cursor[0], int(foe[0])]
+	GameState.forms = [_form[0], int(foe[1])]
+	GameState.ranked_fight = Ranked.fight_setup(int(state.rating))
+	_status_label.text = "配對完成!  %s  VS  %s" % [_picked_name(0), GameState.form_info(int(foe[0]), int(foe[1])).name]
+	Sfx.play("ui_start")
+	await get_tree().create_timer(CONFIRM_DELAY * 2.0).timeout
 	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
 
 
@@ -434,13 +457,19 @@ func _refresh() -> void:
 		_show_form(slot, shown)
 		for player_index in 2:
 			var marker: Label = _markers[slot][player_index]
-			marker.visible = _cursor[player_index] == character_index
+			marker.visible = _cursor[player_index] == character_index and not (GameState.ranked and player_index == 1)
 			var who := "P1" if player_index == 0 else ("電腦" if GameState.cpu_enabled else "P2")
 			if _net != null:
 				who = "你" if player_index == GameState.local_player() else "對手"
 			marker.text = "%s%s" % [who, " OK" if _confirmed[player_index] else ""]
 	if _net != null:
 		_refresh_net_text()
+		return
+	if GameState.ranked:
+		_mode_label.text = "牌位模式      %s      對手隨機配對      %s" % [Ranked.rank_text(int(Ranked.load_state().rating)),
+				"長按角色可以選擇型態" if GameState.touch_enabled else "W / S 切換型態      Esc 換系列"]
+		if not _confirmed[0]:
+			_status_label.text = "點選你的角色" if GameState.touch_enabled else "選擇你的角色:A / D 移動,J 確認"
 		return
 	if GameState.touch_enabled:
 		_mode_label.text = "對手由電腦操作      長按角色可以選擇型態"
@@ -777,6 +806,11 @@ func _refresh_series() -> void:
 	if _net != null:
 		_refresh_net_text()
 		return
+	if GameState.ranked:
+		_mode_label.text = "牌位模式      %s      對手隨機配對%s" % [Ranked.rank_text(int(Ranked.load_state().rating)),
+				"" if GameState.touch_enabled else "      Esc 回主選單"]
+		_status_label.text = "點選系列" if GameState.touch_enabled else "選擇系列:A / D 移動,J 確認"
+		return
 	if GameState.touch_enabled:
 		_mode_label.text = "對手由電腦操作"
 		_status_label.text = "你:%s      點選對手的系列" % _picked_name(0) if _confirmed[0] else "點選系列"
@@ -895,6 +929,26 @@ func _build_sound_button() -> void:
 	_menu_button.text = "離開房間" if _net != null else "◀ 主選單"
 	_menu_button.pressed.connect(_on_menu_button)
 	overlay.add_child(_menu_button)
+
+	if GameState.ranked and _net == null:
+		# 牌位模式:右上角顯示現在的牌位與積分(觸控時讓出全螢幕按鈕的位置)
+		var rating := int(Ranked.load_state().rating)
+		var chip := HBoxContainer.new()
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.alignment = BoxContainer.ALIGNMENT_END
+		chip.add_theme_constant_override("separation", 8)
+		chip.anchor_left = 1.0
+		chip.anchor_right = 1.0
+		chip.offset_right = -170 if GameState.touch_enabled else -30
+		chip.offset_left = chip.offset_right - 230
+		chip.offset_top = 24
+		chip.offset_bottom = 72
+		chip.add_child(RankBadge.new(rating, 44.0))
+		var rank := _label(Ranked.rank_text(rating), 18)
+		rank.add_theme_color_override("font_color", (Ranked.tier_info(rating).color as Color).lightened(0.2))
+		rank.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.add_child(rank)
+		overlay.add_child(chip)
 
 
 ## 觸控模式的附加介面:全螢幕按鈕,或是 iPhone 上改用「加入主畫面」的提示。

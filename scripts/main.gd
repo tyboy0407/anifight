@@ -24,6 +24,8 @@ const KO_SLOWMO_TIME := 0.6    # 慢動作持續的實際秒數
 const COMMON_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
 const STORY_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 回故事"
 const STORY_WIN_DELAY := 2.6    # 故事模式打贏後,過多久回到故事畫面
+const RANKED_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 認輸"
+const RANKED_RESULT_DELAY := 1.4  # 牌位賽打完,過多久跳出結算
 # 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
 const WALL_BREAK_HITS := 2
 ## 每個場景的背景圖檔名開頭,以及地板線以下露出來的顏色。破壁一次就換下一個,兩個場景來回換。
@@ -83,6 +85,9 @@ var _story: Dictionary = {}         # 故事模式這一場的設定(GameState.s
 var _rounds_to_win := ROUNDS_TO_WIN
 var _leaving := false               # 已經在換場景了
 var _story_won := false             # 故事模式:這一場打贏了,正要回故事畫面
+var _ranked: Dictionary = {}        # 牌位模式這一場的設定(GameState.ranked_fight);空的就是不在牌位賽裡
+var _ranked_done := false           # 牌位賽:這一場的勝負已經算進牌位了
+var _rank_panel: RankPanel
 
 @onready var _camera: Camera2D = $Camera2D
 @onready var _hud: FightHUD = $HUD
@@ -98,6 +103,8 @@ func _ready() -> void:
 	_story = GameState.story_fight
 	if not _story.is_empty():
 		_rounds_to_win = int(_story.get("rounds", 1))
+	elif not GameState.net_active():
+		_ranked = GameState.ranked_fight
 	_build_backdrop()
 	_setup_wall_break()
 	_spawn_fighters()
@@ -114,6 +121,14 @@ func _ready() -> void:
 		_cpu.idle_chance = float(cpu_setup.get("idle", 0.0))
 		_cpu.set_enabled(true)
 		_hud.set_p2_mode("故事模式")
+	elif not _ranked.is_empty():
+		# 牌位賽:對手一定是電腦,強度照現在的牌位;先記下這一場進行中(沒打完就離開算一敗)
+		var cpu_level: Dictionary = _ranked.get("cpu", {})
+		_cpu.think_scale = float(cpu_level.get("think", 1.0))
+		_cpu.idle_chance = float(cpu_level.get("idle", 0.0))
+		_cpu.set_enabled(true)
+		_hud.set_p2_mode("牌位賽  %s" % Ranked.rank_name(int(_ranked.get("rating", 0))))
+		Ranked.begin_match([GameState.selection[1], GameState.forms[1]])
 	else:
 		_set_cpu_enabled(GameState.cpu_enabled)
 	_hud.set_names(GameState.character(0).name, GameState.character(1).name)
@@ -123,6 +138,8 @@ func _ready() -> void:
 		_hud.set_hint("%s\n%s" % [STORY_HINT, _story_skill_hint()])
 	elif _net != null:
 		_hud.set_hint("%s\n%s" % [NET_HINT, _skill_hint(GameState.local_player(), 0)])
+	elif not _ranked.is_empty():
+		_hud.set_hint("%s\n%s" % [RANKED_HINT, _skill_hint(0)])
 	else:
 		_hud.set_hint("%s\n%s      %s" % [COMMON_HINT, _skill_hint(0), _skill_hint(1)])
 	_start_match()
@@ -143,12 +160,18 @@ func _setup_touch() -> void:
 	_touch.back_requested.connect(_back_to_select)
 	if not _story.is_empty():
 		_touch.set_labels("回故事", "再挑戰")
+	elif not _ranked.is_empty():
+		_touch.set_labels("認輸", "再來一場")
 	_hud.set_hint("")
 	OrientationNotice.attach_if_touch(self)
 
 
 func _on_rematch_requested() -> void:
 	if not _match_over or _story_won:
+		return
+	if not _ranked.is_empty():
+		if _rank_panel != null:
+			_ranked_next()
 		return
 	if _net != null:
 		_net_rematch = true  # 跟著按鍵一起送出去,雙方在同一格重新開始
@@ -158,6 +181,13 @@ func _on_rematch_requested() -> void:
 
 func _back_to_select() -> void:
 	if _leaving:
+		return
+	if not _ranked.is_empty():
+		# 牌位賽:還沒打完就離開算認輸,先看結算;結算出來之後才是回選角
+		if not _ranked_done:
+			_ranked_forfeit()
+		elif _rank_panel != null:
+			_ranked_leave(GameState.SELECT_SCENE)
 		return
 	_cpu.set_enabled(false)
 	if not _story.is_empty():
@@ -223,7 +253,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _match_over and event.is_action_pressed("ui_accept"):
 		_on_rematch_requested()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_F1 and _net == null and _story.is_empty():
+		if event.physical_keycode == KEY_F1 and _net == null and _story.is_empty() and _ranked.is_empty():
 			_set_cpu_enabled(not _cpu.enabled)
 		elif event.physical_keycode == KEY_ESCAPE:
 			_back_to_select()
@@ -240,6 +270,9 @@ func _spawn_fighters() -> void:
 		add_child(fighter)
 		if not _story.is_empty():
 			fighter.apply_story(_story.setups[i])
+		elif i == 1 and not GameState.ranked_fight.is_empty() and not GameState.net_active():
+			# 牌位賽:高牌位的電腦生命與傷害有加成(玩家這一邊永遠是原本的數值)
+			fighter.apply_story(GameState.ranked_fight.get("foe_setup", {}))
 		# 角色中心能到的最左與最右,就是地圖最邊緣的牆
 		fighter.stage_min_x = STAGE_LEFT + CAMERA_HALF_WIDTH - VIEW_HALF
 		fighter.stage_max_x = STAGE_RIGHT - CAMERA_HALF_WIDTH + VIEW_HALF
@@ -598,6 +631,9 @@ func _end_round(winner: int, headline: String) -> void:
 		if not _story.is_empty():
 			_story_match_over(winner == 0, headline)
 			return
+		if not _ranked.is_empty():
+			_ranked_match_over(winner == 0, headline)
+			return
 		var result_text := "%s\nP%d %s 獲勝" % [headline, winner + 1, GameState.character(winner).name]
 		if _touch != null:
 			_touch.set_match_over(true)
@@ -631,6 +667,64 @@ func _story_match_over(won: bool, headline: String) -> void:
 		_hud.show_message("%s\n敗北…" % headline)
 	else:
 		_hud.show_message("%s\n敗北…\nEnter 再挑戰   Esc 回故事" % headline)
+
+
+# ---------- 牌位賽 ----------
+
+## 牌位賽的一場打完:把勝負算進牌位,過一會兒跳出結算。
+func _ranked_match_over(won: bool, headline: String) -> void:
+	_ranked_done = true
+	var summary := Ranked.record(won)
+	_hud.show_message("%s\n%s" % [headline, "勝利!" if won else "敗北…"])
+	await get_tree().create_timer(RANKED_RESULT_DELAY, true, false, true).timeout
+	if is_inside_tree() and not _leaving:
+		_hud.show_message("", 0.01)
+		_show_rank_panel(summary, "")
+
+
+## 牌位賽還沒打完就要離開:當場算一敗。
+func _ranked_forfeit() -> void:
+	_ranked_done = true
+	_match_over = true
+	_round_active = false
+	_cpu.set_enabled(false)
+	for fighter in _fighters:
+		fighter.input_enabled = false
+	_show_rank_panel(Ranked.record(false), "中途認輸")
+
+
+func _show_rank_panel(summary: Dictionary, note: String) -> void:
+	if _rank_panel != null:
+		return
+	_rank_panel = RankPanel.new()
+	add_child(_rank_panel)
+	_rank_panel.next_requested.connect(_ranked_next)
+	_rank_panel.select_requested.connect(_ranked_leave.bind(GameState.SELECT_SCENE))
+	_rank_panel.menu_requested.connect(_ranked_leave.bind(GameState.MENU_SCENE))
+	_rank_panel.show_result(summary, note)
+	if _touch != null:
+		_touch.visible = false  # 結算面板上有自己的按鈕
+
+
+## 同一個角色再打一場:重新配一位對手,強度照最新的牌位。
+func _ranked_next() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	var state := Ranked.load_state()
+	var foe := Ranked.pick_foe(state.last_foe)
+	GameState.selection[1] = int(foe[0])
+	GameState.forms[1] = int(foe[1])
+	GameState.ranked_fight = Ranked.fight_setup(int(state.rating))
+	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
+
+
+func _ranked_leave(scene: String) -> void:
+	if _leaving:
+		return
+	_leaving = true
+	GameState.ranked_fight = {}
+	get_tree().change_scene_to_file(scene)
 
 
 # ---------- 破壁與追擊 ----------

@@ -1,5 +1,5 @@
 extends Control
-## 主畫面選單:故事模式、連線對戰、電腦對戰。遊戲一開始和每個模式結束後都回到這裡。
+## 主畫面選單:故事模式、連線對戰、電腦對戰、牌位模式。遊戲一開始和每個模式結束後都回到這裡。
 ## 鍵盤用 W / S(或上下鍵)移動、J(或 Enter)確認;也可以直接點。
 ## 連線對戰的房間視窗(NetLobby)開在這個畫面上,兩個人到齊後才進選角畫面。
 
@@ -7,8 +7,9 @@ const ITEMS: Array[Dictionary] = [
 	{"id": "story", "title": "故事模式", "note": "選一位角色,一章一章體驗他的故事", "color": Color(1.0, 0.76, 0.38)},
 	{"id": "net", "title": "連線對戰", "note": "建立房間或輸入房間號碼,和朋友對打", "color": Color(0.45, 0.74, 1.0)},
 	{"id": "cpu", "title": "電腦對戰", "note": "自由選角,和電腦對打", "color": Color(0.56, 0.88, 0.62)},
+	{"id": "ranked", "title": "牌位模式", "note": "隨機配對電腦對手,贏了加積分、輸了扣積分", "color": Color(0.86, 0.6, 1.0)},
 ]
-const BUTTON_SIZE := Vector2(460, 92)
+const BUTTON_SIZE := Vector2(460, 86)
 const SHOWCASE := ["乙骨憂太", "五條悟", "金木研", "波風湊"]  # 兩側站著的角色,從裡面挑兩位
 
 var _cursor := 0
@@ -27,6 +28,12 @@ func _ready() -> void:
 	# 回到主選單就是離開了任何進行中的模式
 	GameState.story_fight = {}
 	GameState.story_result = ""
+	GameState.ranked = false
+	GameState.ranked_fight = {}
+	# 上一場牌位賽沒打完就離開(關掉網頁、重新整理):算一敗
+	var abandoned := Ranked.settle_abandoned()
+	if not abandoned.is_empty() and GameState.menu_notice.is_empty():
+		GameState.menu_notice = "上一場牌位賽中途離開,判定落敗(%d 分)" % int(abandoned.delta)
 	if GameState.net_active():
 		NetSession.get_session().leave()
 		GameState.set_net_role(0)
@@ -77,6 +84,10 @@ func _choose(index: int) -> void:
 		"story":
 			_go(GameState.STORY_SCENE)
 		"cpu":
+			GameState.cpu_enabled = true
+			_go(GameState.SELECT_SCENE)
+		"ranked":
+			GameState.ranked = true
 			GameState.cpu_enabled = true
 			_go(GameState.SELECT_SCENE)
 		"net":
@@ -150,7 +161,7 @@ func _build_ui() -> void:
 	var column := VBoxContainer.new()
 	column.set_anchors_preset(Control.PRESET_FULL_RECT)
 	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	column.add_theme_constant_override("separation", 16)
+	column.add_theme_constant_override("separation", 12)
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(column)
 	_safe_controls.append(column)
@@ -197,6 +208,18 @@ func _build_item(index: int) -> PanelContainer:
 	box.add_child(title)
 	var note := _label(info.note, 16)
 	note.modulate = Color(1, 1, 1, 0.7)
+	if str(info.id) == "ranked":
+		# 牌位模式:名稱旁邊放現在的牌位徽章,說明換成現在的牌位與積分
+		var rating := int(Ranked.load_state().rating)
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 10)
+		box.remove_child(title)
+		row.add_child(RankBadge.new(rating, 40.0))
+		row.add_child(title)
+		box.add_child(row)
+		note.text = "隨機配對電腦對手      目前 %s" % Ranked.rank_text(rating)
 	box.add_child(note)
 	_buttons.append(item)
 	return item
