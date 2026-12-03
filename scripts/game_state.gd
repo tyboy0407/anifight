@@ -57,7 +57,7 @@ const CHARACTERS: Array[Dictionary] = [
 		"sprites": "res://assets/characters/sukuna",
 		"hair": Color(0.95, 0.6, 0.65),
 		"skills": ["解", "捌(1格,需近身)", "伏魔御廚子(4格)"],
-		"summary": "氣量上限 5 格\n解:遠距離斬擊\n捌:近身多段斬\n伏魔御廚子:15 秒追蹤斬擊",
+		"summary": "氣量上限 5 格\n普攻:兩拳、抓起上拋、空中兩斬\n解:遠距離斬擊,跳躍中往斜下砍\n捌:近身多段斬,裂傷 2 層\n伏魔御廚子:10 秒內每 0.3 秒\n直接砍在對手身上\n裂傷:招式砍中 +1 層,最多 5 層\n每層各 10 秒,每秒 -10 血",
 	},
 	{
 		"name": "乙骨憂太",
@@ -226,7 +226,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 11
+const NET_VERSION := 12
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,

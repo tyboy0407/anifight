@@ -93,6 +93,7 @@ const BODY_SIZE := Vector2(50, 110)
 const LYING_SIZE := Vector2(110, 36)
 const WALL_SLAM_SPEED := 150.0   # 被擊飛後往牆的方向至少要這麼快,碰到牆才算「撞牆」
 const WALL_BOUNCE := 0.25        # 撞牆後往回彈的速度比例
+const LACERATE_MAX := 5          # 「裂傷」最多疊幾層
 
 @export var player_id: int = 1
 @export var body_color: Color = Color(0.9, 0.35, 0.3)
@@ -159,6 +160,10 @@ var _bleed_time := 0.0   # 「流血」狀態還剩幾秒
 var _scorch_time := 0.0    # 「燒傷」狀態還剩幾秒
 var _scorch_rate := 0.0    # 燒傷每秒扣多少血
 var _scorch_clock := 0.0
+var _lacerate_time := 0.0    # 「裂傷」狀態還剩幾秒(最晚結束的那一層)
+var _lacerate_left: Array[float] = []    # 裂傷的每一層各自還剩幾秒
+var _lacerate_clocks: Array[float] = []  # 每一層離下一次扣血還有幾秒
+var _lacerate_rate := 0.0    # 裂傷每一層每秒扣多少血
 ## 被「必定破牆」的招式擊飛(見 force_wall_break);對戰場景讀完就清掉
 var wall_forced := false
 var _escape_lock := 0.0  # 這段時間內不能用受擊脫出(見 lock_escape)
@@ -299,6 +304,9 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_slow_time = 0.0
 	_bleed_time = 0.0
 	_scorch_time = 0.0
+	_lacerate_time = 0.0
+	_lacerate_left.clear()
+	_lacerate_clocks.clear()
 	wall_forced = false
 	_escape_lock = 0.0
 	_scripted_frame = -1
@@ -1655,6 +1663,67 @@ func _tick_scorch(delta: float) -> void:
 	_spawn_effect("spark", global_position + Vector2(0, -BODY_SIZE.y * 0.5), Color(1.0, 0.55, 0.2), 0.7)
 
 
+## 裂傷:每一層在 duration 秒內每秒扣 per_second 點血,各自計時、各自消失;不會把人扣到倒下。
+## 最多同時 LACERATE_MAX 層:滿了還再中,就把最快要消失的那一層換成新的。
+func lacerate(duration: float, per_second: float, stacks: int = 1) -> void:
+	if puppet_of != null:
+		puppet_of.lacerate(duration, per_second, stacks)
+		return
+	if state == State.KO:
+		return
+	for i in stacks:
+		if _lacerate_left.size() >= LACERATE_MAX:
+			var oldest := 0
+			for index in _lacerate_left.size():
+				if _lacerate_left[index] < _lacerate_left[oldest]:
+					oldest = index
+			_lacerate_left.remove_at(oldest)
+			_lacerate_clocks.remove_at(oldest)
+		_lacerate_left.append(duration)
+		_lacerate_clocks.append(1.0)
+	_lacerate_time = maxf(_lacerate_time, duration)
+	_lacerate_rate = per_second
+	_show_status_label()
+
+
+func lacerated() -> bool:
+	return not _lacerate_left.is_empty()
+
+
+func lacerate_stacks() -> int:
+	return _lacerate_left.size()
+
+
+## 裂傷的每一層各自每秒扣一次血,扣血的時候傷口上閃一道血痕。
+func _tick_lacerate(delta: float) -> void:
+	var cuts := 0
+	var index := 0
+	_lacerate_time = 0.0
+	while index < _lacerate_left.size():
+		_lacerate_left[index] -= delta
+		_lacerate_clocks[index] -= delta
+		if _lacerate_clocks[index] <= 0.001:
+			_lacerate_clocks[index] += 1.0
+			cuts += 1
+		if _lacerate_left[index] <= 0.001:
+			_lacerate_left.remove_at(index)
+			_lacerate_clocks.remove_at(index)
+		else:
+			_lacerate_time = maxf(_lacerate_time, _lacerate_left[index])
+			index += 1
+	if cuts == 0 or state == State.KO or state == State.SCRIPTED:
+		return
+	_set_health(maxi(health - maxi(int(round(_lacerate_rate * cuts)), 1), 1))
+	var chest := global_position + Vector2(0, -BODY_SIZE.y * 0.5)
+	for i in cuts:
+		var cut := _spawn_rect(Vector2(randf_range(22.0, 34.0), 3), Color(0.9, 0.12, 0.16, 0.95),
+				chest + Vector2(randf_range(-14.0, 14.0), randf_range(-30.0, 30.0)), 2)
+		cut.rotation = randf_range(-0.9, 0.9)
+		var tween := cut.create_tween()
+		tween.tween_property(cut, "modulate:a", 0.0, 0.3)
+		tween.tween_callback(cut.queue_free)
+
+
 ## 流血:這段時間內每秒扣掉「當下血量」的 rate(0.005 就是 0.5%);不會把人扣到倒下。
 func bleed(duration: float, rate: float) -> void:
 	if puppet_of != null:
@@ -1713,7 +1782,7 @@ func energy_sealed() -> bool:
 
 func _tick_energy_seal(delta: float) -> void:
 	if _energy_seal_time <= 0.0 and _break_time <= 0.0 and _haunt_time <= 0.0 and _slow_time <= 0.0 and _bleed_time <= 0.0 \
-			and _scorch_time <= 0.0:
+			and _scorch_time <= 0.0 and _lacerate_left.is_empty():
 		return
 	_energy_seal_time = maxf(_energy_seal_time - delta, 0.0)
 	_break_time = maxf(_break_time - delta, 0.0)
@@ -1725,6 +1794,8 @@ func _tick_energy_seal(delta: float) -> void:
 	if _scorch_time > 0.0:
 		_scorch_time = maxf(_scorch_time - delta, 0.0)
 		_tick_scorch(delta)
+	if not _lacerate_left.is_empty():
+		_tick_lacerate(delta)
 	_update_seal_label()
 
 
@@ -1744,6 +1815,8 @@ func _update_seal_label() -> void:
 		parts.append("緩速 %d" % ceili(_slow_time))
 	if scorched():
 		parts.append("燒傷 %d" % ceili(_scorch_time))
+	if lacerated():
+		parts.append("裂傷×%d %d" % [_lacerate_left.size(), ceili(_lacerate_time)])
 	_seal_label.text = "  ".join(parts)
 
 
