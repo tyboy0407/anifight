@@ -22,6 +22,7 @@ const STYLES := [
 		"hair": Color(0.96, 0.97, 1.0), "spiky": true, "blindfold": true, "marks": false,
 		"top": Color(0.13, 0.14, 0.24), "sleeve": Color(0.13, 0.14, 0.24),
 		"pants": Color(0.11, 0.12, 0.2), "sash": Color(0, 0, 0, 0),
+		"moves": "gojo",
 	},
 	{
 		"id": "sukuna",
@@ -398,6 +399,39 @@ func _animations() -> Array:
 			pose({"head": v(28, 22), "neck": v(26, 28), "hip": v(24, 37), "hand_f": v(31, 41), "hand_b": v(20, 41),
 				"foot_b": v(18, 46), "knee_b": v(17, 40), "foot_f": v(31, 46), "knee_f": v(33, 40)}.merged(straight)),
 			pose({"head": v(26, 17), "neck": v(25, 23), "hip": v(24, 33)}),
+		]},
+	]
+
+
+## 五條悟專用的動作:普通攻擊的第三下往上踢,第四下伸手抓住落下來的人、再一拳打飛。
+func _gojo_animations() -> Array:
+	# 高高往上踢的那一腳:身體往後仰
+	var kick_up := {"head": v(19, 15), "neck": v(20, 21), "hip": v(23, 31), "foot_f": v(37, 12), "knee_f": v(31, 22),
+		"hand_f": v(25, 28), "hand_b": v(14, 25), "elbow_b": null}
+	# 前手舉高,抓住半空中的人
+	var reach := {"head": v(26, 13), "neck": v(25, 19), "hand_f": v(41, 12), "elbow_f": null,
+		"hand_b": v(24, 26), "elbow_b": v(20, 27)}
+	# 抓著人,另一隻手往後拉滿
+	var wind := {"head": v(24, 13), "neck": v(24, 19), "hand_f": v(41, 13), "elbow_f": null,
+		"hand_b": v(13, 23), "elbow_b": v(18, 26)}
+	# 重拳打到底:整個人往前踏出去
+	var heavy := {"head": v(30, 14), "neck": v(28, 20), "hip": v(25, 31), "foot_b": v(14, 46), "knee_b": v(19, 39),
+		"hand_b": v(44, 21), "elbow_b": null, "hand_f": v(27, 25), "elbow_f": v(23, 27)}
+	return [
+		{"name": "attack3", "fps": 12, "loop": false, "frames": [
+			pose({"hip": v(23, 31), "foot_f": v(28, 40), "knee_f": v(32, 34)}),
+			pose(kick_up),
+			pose(kick_up.merged({"foot_f": v(37, 13)}, true)),
+			pose({"foot_f": v(32, 42), "knee_f": v(31, 36)}),
+		]},
+		# 六格平均分在整招的時間裡:第一格伸手、二三格抓著人蓄力、第四格拳頭打到
+		{"name": "attack4", "fps": 10, "loop": false, "frames": [
+			pose(reach),
+			pose(wind),
+			pose(wind.merged({"hand_b": v(12, 23)}, true)),
+			pose(heavy),
+			pose(heavy.merged({"hand_b": v(44, 22)}, true)),
+			pose({"head": v(27, 13), "neck": v(26, 19), "hand_b": v(36, 25), "elbow_b": v(30, 26)}),
 		]},
 	]
 
@@ -1154,6 +1188,7 @@ func _animations_for(style: Dictionary) -> Array:
 	var animations := _animations()
 	var extras: Array = []
 	match style.get("moves", ""):
+		"gojo": extras = _gojo_animations()
 		"minato": extras = _minato_animations()
 		"sasuke": extras = _sasuke_animations()
 		"gojo_shibuya": extras = _gojo_shibuya_animations()

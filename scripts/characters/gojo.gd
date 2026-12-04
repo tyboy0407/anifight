@@ -1,13 +1,33 @@
 class_name GojoFighter
 extends Fighter
 ## 以五條悟為藍本的角色。氣量上限是 5 格(在 gojo.tscn 設定 max_energy = 500)。
-## 蒼(skill):在前方生成吸引點,把對手拉過去並造成多段小傷害。不耗氣,有冷卻。
+## 無下限(被動):平常一直開著,對手的攻擊全部無效、也拉不動他。自己一出手(普攻、蒼、赫、領域、大招)
+##   就解除,之後要連續 10 秒不出手、也沒被打中才會恢復;期間再出手或被打中(防禦住不算)都重新等 10 秒。
+## 普通攻擊四段:兩拳、一腳把人往上踢、伸手抓住落下來的人、一拳打飛。
+## 蒼(skill):在前方生成吸引點,把對手拉過去,最多造成 5 下小傷害。不耗氣,有冷卻。
 ## 赫(上 + skill):向前射出排斥彈,命中造成大傷害並擊飛。耗 1 格氣。
 ##   按住可以凝聚最多 2.5 秒,球體越大、傷害越高;放開就射出。
 ## 領域展開・無量空處(下 + special):定身對手 5 秒,期間對手受到的傷害變成 1.5 倍,
 ##   並讓對手「氣閉」20 秒(無法累積氣量)。耗 4 格氣,取代通用超必殺。
 
+# 無下限
+const INFINITY_WAIT := 10.0   # 解除之後要等幾秒才恢復
+const INFINITY_COLOR := Color(0.72, 0.9, 1.0)
+# 普通攻擊:兩拳之後,往上踢、抓住落下來的人、一拳打飛
+const RISE_DAMAGE := 60
+const RISE_LAUNCH := Vector2(40, -760)   # 往上踢的擊飛速度
+const CATCH_FROM := 0.06                 # 第四段出手後,從這時候開始伸手抓人
+const CATCH_UNTIL := 0.30                # 到這時候還沒抓到就算了,拳頭照樣打出去
+const CATCH_REACH := Vector2(190, 340)   # 抓得到前方多遠、頭上多高的對手
+const CATCH_BEHIND := 50.0               # 稍微飛到背後的也抓得到
+const CATCH_HOLD := Vector2(60, -26)     # 抓住時,對手的腳底相對於自己的位置
+const CATCH_SPEED := 1500.0              # 把人拉到手上的速度
+const CATCH_PIN := 0.6                   # 被抓住的人動彈不得多久(夠撐到拳頭打到)
+const CATCH_PUNCH_AT := 0.40                   # 第四段出手後多久拳頭打到
+const CATCH_PUNCH_DAMAGE := 110
+const CATCH_PUNCH_LAUNCH := Vector2(880, -340)
 # 蒼
+const BLUE_MAX_HITS := 5      # 一顆蒼最多打幾下
 const BLUE_COOLDOWN := 5.5  # 從出招算起;比吸引點的持續時間長,所以不能無縫連放
 const BLUE_CAST := 0.45
 const BLUE_RELEASE := 0.20
@@ -44,9 +64,20 @@ const DOMAIN_SEAL := 20.0          # 中招後「氣閉」幾秒:期間無法累
 const DOMAIN_FADE := 0.25
 const DOMAIN_FX_DIR := "res://assets/domain_void_fx"  # 領域背景的點陣圖:星空與黑洞
 
+var _infinity_on := false     # 無下限現在開著
+var _infinity_wait := 0.0     # 還要等幾秒才恢復
+var _infinity_shown := -1
+var _barrier: AnimatedSprite2D
+var _barrier_tried := false
+
+var _rise_move: AttackData
+var _catch_move: AttackData
+var _caught := false          # 第四段:手上抓著對手
+
 var _blue_cooldown := 0.0
 var _blue_time := 0.0
 var _blue_tick := 0.0
+var _blue_hits := 0
 var _blue_position := Vector2.ZERO
 var _blue_node: ColorRect
 var _blue_move: AttackData
@@ -73,16 +104,35 @@ func _ready() -> void:
 	_red_move.builds_energy = false
 
 
+func _build_moves() -> void:
+	super()
+	# 三:往上踢,把人踢到半空
+	_rise_move = AttackData.make(RISE_DAMAGE, 0.10, 0.12, 0.30, Vector2(62, -80), Vector2(90, 96), RISE_LAUNCH, 0.0, true, 120.0)
+	# 四:先伸手抓住落下來的人(見 _tick_catch),再一拳把他打得一路翻滾到場邊。
+	# 沒抓到人的話,拳頭照樣打出去,打得到站在面前的對手。
+	_catch_move = AttackData.make(CATCH_PUNCH_DAMAGE, CATCH_PUNCH_AT, 0.10, 0.28, Vector2(74, -64), Vector2(116, 64), CATCH_PUNCH_LAUNCH, 0.0, true, 0.0)
+	_catch_move.tumbles = true
+	_ground_moves = [_ground_moves[0], _ground_moves[1], _rise_move, _catch_move]
+
+
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_blue()
 	_clear_red()
 	_clear_domain()
 	_blue_cooldown = 0.0
+	_caught = false
 	super(spawn_position, spawn_facing)
+	# 每回合開場無下限都是開著的
+	_infinity_on = _infinity_passive()
+	_infinity_wait = 0.0
+	_infinity_shown = -1
+	_emit_infinity()
 
 
 func _physics_process(delta: float) -> void:
 	super(delta)
+	_tick_catch(delta)
+	_tick_infinity(delta)
 	_blue_cooldown = maxf(_blue_cooldown - delta, 0.0)
 	_tick_blue(delta)
 	_tick_red_charge(delta)
@@ -142,6 +192,206 @@ func ai_skill2_hold() -> float:
 	return 0.0
 
 
+# ---------- 無下限 ----------
+
+## 這個角色有沒有常駐的無下限。當別人的替身時沒有(不然拷貝他一招就附送一層);別的型態覆寫成沒有。
+func _infinity_passive() -> bool:
+	return puppet_of == null
+
+
+func in_infinity() -> bool:
+	return _infinity_on
+
+
+## 自己出手:無下限解除,重新等 10 秒。
+func _break_infinity() -> void:
+	if not _infinity_passive():
+		return
+	_infinity_on = false
+	_infinity_wait = INFINITY_WAIT
+	_emit_infinity()
+
+
+func _start_attack(move: AttackData, combo_step: int) -> void:
+	_break_infinity()
+	super(move, combo_step)
+
+
+## 蒼、赫、領域都從施法開始:一抬手就算出手。
+func _start_cast(duration: float, release_at: float, callback: Callable, animation: String = "cast") -> void:
+	_break_infinity()
+	super(duration, release_at, callback, animation)
+
+
+func _tick_infinity(delta: float) -> void:
+	if not _infinity_passive() or _infinity_on:
+		return
+	if input_enabled and _hitstop <= 0.0:
+		_infinity_wait = maxf(_infinity_wait - delta, 0.0)
+	if _infinity_wait <= 0.0 and state in [State.IDLE, State.MOVE, State.JUMP, State.DASH, State.GUARD]:
+		_infinity_on = true
+		Sfx.play("infinity")
+		_power_burst(INFINITY_COLOR, 0.6)
+	_emit_infinity()
+
+
+## 血條下方的計量條:開著是滿的,解除後隨著等待的時間慢慢回滿。
+func meter_info() -> Dictionary:
+	if not _infinity_passive():
+		return {}
+	var text := "無下限" if _infinity_on else "無下限 %d" % ceili(_infinity_wait)
+	return {"name": "無下限", "color": INFINITY_COLOR, "text": text, "full_text": "無下限 展開中"}
+
+
+func _emit_infinity() -> void:
+	if not _infinity_passive():
+		return
+	var ratio := 1.0 if _infinity_on else 1.0 - _infinity_wait / INFINITY_WAIT
+	var shown := 100000 if _infinity_on else int(ratio * 300.0) + ceili(_infinity_wait) * 1000
+	if shown != _infinity_shown:
+		_infinity_shown = shown
+		meter_changed.emit(ratio, _infinity_on)
+
+
+## 無下限開著:任何招式都停在身前,沒有任何效果。
+## (不把自己當成無敵,對手的招式才會照常打上來,電腦也才會主動進攻。)
+## 沒開的時候被打中(防禦住不算):重新等 10 秒。
+func take_hit(move: AttackData, attacker: Fighter) -> void:
+	if in_infinity():
+		if not is_invulnerable():
+			_infinity_ripple(attacker)
+		return
+	var before := health
+	super(move, attacker)
+	if _infinity_passive() and health < before and state != State.GUARD:
+		_infinity_wait = INFINITY_WAIT
+		_emit_infinity()
+
+
+## 定身類的招式(例如領域)一樣擋得下來;沒擋下來就算被打中。
+func stun(duration: float, damage: int = 0, damage_scale_taken: float = 1.0) -> void:
+	if in_infinity():
+		if not is_invulnerable() and opponent != null:
+			_infinity_ripple(opponent)
+		return
+	super(duration, damage, damage_scale_taken)
+	if _infinity_passive() and state in [State.STUNNED, State.KO]:
+		_infinity_wait = INFINITY_WAIT
+		_emit_infinity()
+
+
+func stagger(duration: float) -> void:
+	if not in_infinity():
+		super(duration)
+
+
+func pin(duration: float, sink: float = 0.0) -> void:
+	if not in_infinity():
+		super(duration, sink)
+
+
+## 無下限期間,吸引類的招式拉不動他。
+func is_immovable() -> bool:
+	return in_infinity() or super()
+
+
+# 無下限期間,附加在身上的狀態也都上不了身。
+
+func seal_energy(duration: float) -> void:
+	if not in_infinity():
+		super(duration)
+
+
+func break_guard(duration: float, scale_factor: float) -> void:
+	if not in_infinity():
+		super(duration, scale_factor)
+
+
+func haunt(duration: float) -> void:
+	if not in_infinity():
+		super(duration)
+
+
+func slow(duration: float, scale_factor: float) -> void:
+	if not in_infinity():
+		super(duration, scale_factor)
+
+
+func scorch(duration: float, per_second: float) -> void:
+	if not in_infinity():
+		super(duration, per_second)
+
+
+func lacerate(duration: float, per_second: float, stacks: int = 1) -> void:
+	if not in_infinity():
+		super(duration, per_second, stacks)
+
+
+func bleed(duration: float, rate: float) -> void:
+	if not in_infinity():
+		super(duration, rate)
+
+
+## 攻擊被無下限擋在身前:面向攻擊者的那一側亮起半圓的屏障。
+func _infinity_ripple(attacker: Fighter) -> void:
+	Sfx.play("guard")
+	var side := signf(attacker.global_position.x - global_position.x)
+	if side == 0.0:
+		side = facing
+	if _spawn_effect("guard", global_position, _bright(INFINITY_COLOR, 1.3), 1.0, side < 0.0) != null:
+		return
+	var barrier := _spawn_rect(Vector2(10, 130), INFINITY_COLOR, global_position + Vector2(side * 42.0, -62), 3)
+	var tween := barrier.create_tween()
+	tween.tween_property(barrier, "scale", Vector2(2.2, 1.15), 0.2)
+	tween.parallel().tween_property(barrier, "modulate:a", 0.0, 0.2)
+	tween.tween_callback(barrier.queue_free)
+
+
+# ---------- 普通攻擊第四段:抓住落下來的人,一拳打飛 ----------
+
+func _tick_catch(delta: float) -> void:
+	if state != State.ATTACK or _move != _catch_move or opponent == null:
+		_caught = false
+		return
+	if not _caught:
+		if _state_time < CATCH_FROM or _state_time > CATCH_UNTIL or not _can_catch():
+			return
+		opponent.pin(CATCH_PIN)
+		if opponent.state != State.STUNNED:
+			return
+		_caught = true
+		Sfx.play("parry")
+	elif opponent.state != State.STUNNED:
+		_caught = false  # 被別的東西打走了
+		return
+	# 把人拉到手上,拳頭打到之前都停在那裡
+	var hold := global_position + Vector2(CATCH_HOLD.x * facing, CATCH_HOLD.y)
+	hold.x = clampf(hold.x, arena_min_x, arena_max_x)
+	opponent.global_position = opponent.global_position.move_toward(hold, CATCH_SPEED * delta)
+	opponent.velocity = Vector2.ZERO
+	velocity.x = 0.0
+
+
+## 抓得到的只有被打到半空、還沒落地的對手,而且要在伸手搆得到的範圍內。
+func _can_catch() -> bool:
+	if opponent.state != State.LAUNCHED or opponent.is_invulnerable() or opponent.is_immovable():
+		return false
+	var ahead := (opponent.global_position.x - global_position.x) * facing
+	var above := global_position.y - opponent.global_position.y
+	return ahead >= -CATCH_BEHIND and ahead <= CATCH_REACH.x and above >= -20.0 and above <= CATCH_REACH.y
+
+
+func _check_hits() -> void:
+	if _move == _catch_move and _caught and opponent != null and not _hit_targets.has(opponent):
+		# 手上抓著人:這一拳一定打在他身上
+		_caught = false
+		_hit_targets.append(opponent)
+		opponent.take_hit(_effective_move(_move), self)
+		_on_attack_hit(opponent, _move)
+		screen_shake.emit(8.0)
+	super()
+
+
 # ---------- 蒼 ----------
 
 func _release_blue() -> void:
@@ -150,6 +400,7 @@ func _release_blue() -> void:
 	_blue_position.x = clampf(_blue_position.x, arena_min_x, arena_max_x)
 	_blue_time = BLUE_DURATION
 	_blue_tick = 0.0
+	_blue_hits = 0
 	# 球體比角色大,畫成半透明才看得到被吸進去的對手
 	_blue_node = _make_orb(BLUE_SIZE, Color(BLUE_COLOR, 0.7), _blue_position, "void")
 	_callout("蒼", BLUE_COLOR, "blue")
@@ -170,8 +421,10 @@ func _tick_blue(delta: float) -> void:
 			if not opponent.is_immovable():
 				opponent.global_position.x = move_toward(opponent.global_position.x, _blue_position.x, BLUE_PULL_SPEED * delta)
 			distance = absf(_blue_position.x - opponent.global_position.x)
-			if distance <= BLUE_HIT_RADIUS and _blue_tick <= 0.0:
+			# 最多打 5 下;打完之後還是會繼續把人拉住
+			if distance <= BLUE_HIT_RADIUS and _blue_tick <= 0.0 and _blue_hits < BLUE_MAX_HITS:
 				_blue_tick = BLUE_TICK
+				_blue_hits += 1
 				opponent.take_hit(_blue_move, self)
 
 	if _blue_time <= 0.0:
@@ -367,6 +620,18 @@ func _make_orb(orb_size: float, color: Color, center: Vector2, style: String = "
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
+	# 無下限的光球:第一次用到才建立(特效素材在 _ready 的後半才載入)
+	var shielded := in_infinity() and state != State.KO and not intro_active()
+	if shielded and not _barrier_tried:
+		_barrier_tried = true
+		_barrier = _effect_sprite("barrier")
+		if _barrier != null:
+			# 圖的原點在腳底;畫在角色後面,光球才不會蓋住人
+			add_child(_barrier)
+			move_child(_barrier, 0)
+	if _barrier != null:
+		_barrier.visible = shielded
+		_barrier.modulate.a = 0.55 + 0.15 * sin(Time.get_ticks_msec() / 140.0)
 
 # ---------- 開場演出 ----------
 

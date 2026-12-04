@@ -174,6 +174,11 @@ func _technique(damage: int, knockback: Vector2, hitstun: float, launches: bool 
 	return move
 
 
+## 這個型態沒有常駐的無下限。
+func _infinity_passive() -> bool:
+	return false
+
+
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_press()
 	_clear_dust()

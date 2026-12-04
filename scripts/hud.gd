@@ -123,7 +123,8 @@ func set_energy(player_index: int, current: int, maximum: int) -> void:
 
 
 ## 角色專屬的計量條(例如大蛇之力),畫在血條正下方。info 是 {"name", "color"};
-## 另外可以有 "segments"(分成幾層,層與層之間畫分隔線)和 "text"(取代名稱顯示的文字)。
+## 另外可以有 "segments"(分成幾層,層與層之間畫分隔線)、"text"(取代名稱顯示的文字)
+## 和 "full_text"(滿的時候顯示的文字,沒有就是名稱後面加 MAX)。
 ## 帶 "orbs" 的話改用一顆顆球顯示(見 _set_orbs)。
 ## 第一次呼叫時才建立,並把這一側的氣量格、名字往下挪。滿了會變亮並閃爍。
 func set_meter(player_index: int, info: Dictionary, ratio: float, full: bool) -> void:
@@ -137,7 +138,7 @@ func set_meter(player_index: int, info: Dictionary, ratio: float, full: bool) ->
 	bar.value = clampf(ratio, 0.0, 1.0)
 	var label: Label = _meter_labels[player_index]
 	var text := str(info.get("text", info.name))
-	label.text = "%s MAX" % text if full else text
+	label.text = str(info.get("full_text", "%s MAX" % text)) if full else text
 	var glow := 1.25 + 0.35 * sin(Time.get_ticks_msec() / 90.0)
 	bar.modulate = Color(glow, glow, glow) if full else Color(1, 1, 1, 0.8)
 	label.modulate = Color(1, 1, 1, 1.0 if full else 0.7)
