@@ -693,14 +693,14 @@ func force_wall_break(source: Fighter, side: int) -> void:
 	wall_slammed.emit(source, side)
 
 
-## 追擊的時候要不要改成「斬殺」的演出(見 wall_break.gd 的 FINISH)。有斬殺演出的角色覆寫。
-func wall_finisher_ready(_victim: Fighter) -> bool:
+## 追擊的最後一下要不要換成「助攻」的演出(見 wall_break.gd 的 ASSIST)。有助攻的角色覆寫。
+func wall_assist_ready() -> bool:
 	return false
 
 
-## 斬殺演出:叫出斬殺用的東西(例如蛤蟆文太)。at 是牠站的地面位置,side 是面向哪一邊;
-## 叫出來之後 WallBreak.FINISH_STRIKE 秒砍中。
-func wall_finisher_summon(_at: Vector2, _side: int) -> void:
+## 助攻演出:叫出助攻的東西(例如蛤蟆文太)。at 是牠站的地面位置,side 是面向哪一邊;
+## 叫出來之後 WallBreak.ASSIST_STRIKE 秒砍中。
+func wall_assist_summon(_at: Vector2, _side: int) -> void:
 	pass
 
 
@@ -1186,6 +1186,29 @@ func ai_skill2_hold() -> float:
 ## 給電腦對手的提示:技能一要按住幾秒(按住會連發的招式用)。預設點一下就好。
 func ai_skill_hold() -> float:
 	return 0.0
+
+
+## 給電腦對手的提示:正按著招式一邊走邊凝聚(例如自來也的螺旋丸);ai_charge_done 是該放開了。
+func ai_charging() -> bool:
+	return false
+
+
+func ai_charge_done() -> bool:
+	return true
+
+
+## 同上:凝聚的時候要不要先和對手保持距離(還沒凝聚到想要的程度)。
+func ai_charge_keeps_away() -> bool:
+	return false
+
+
+## 給電腦對手的提示:現在該不該按住大招集氣(例如自來也的仙人能量);ai_gathering 是正在集。
+func ai_wants_gather() -> bool:
+	return false
+
+
+func ai_gathering() -> bool:
+	return false
 
 
 ## 給電腦對手的提示:自己現在是不是有破綻(出手很慢的招式還沒放出來、或正在收招),貼身的對手與其防禦不如直接打。

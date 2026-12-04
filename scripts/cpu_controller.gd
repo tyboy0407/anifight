@@ -6,6 +6,7 @@ extends Node
 const THINK_MIN := 0.08
 const THINK_MAX := 0.22
 const TAP := 0.05
+const HOLD_BASE := 0.1      # 要一直按住的按鍵:每次判斷都重按,按到下一次判斷之後再多這麼久
 const FAR := 380.0
 const CLOSE := 115.0
 # 閃避對手的範圍攻擊。不是每次都閃,閃的時候一半防禦、一半衝刺離開。
@@ -80,6 +81,31 @@ func _decide() -> void:
 		_press("up", 0.12)
 		_press("skill", TAP)
 		return
+	# 按著招式一邊走邊凝聚的角色(例如自來也的螺旋丸):走向對手,打得到了就放開
+	if me.ai_charging():
+		_release("down")
+		_release("up")
+		if me.ai_charge_done():
+			_release("skill")
+		else:
+			_press("skill", HOLD_BASE + THINK_MAX * think_scale)
+			# 還沒凝聚夠就先和對手保持距離,夠了再走過去
+			_move(away if me.ai_charge_keeps_away() else toward, 0.3)
+		return
+	# 按住大招集氣的角色(例如自來也的仙人能量):對手打不到自己才集,有危險就放開
+	if me.ai_gathering():
+		if me.ai_wants_gather() and _hazard_on_me().is_empty():
+			_hold_super()
+		else:
+			_release("special")
+			_release("down")
+		return
+	# 連段最後一下把人打飛了:取消收招,直接開始集氣
+	if me.state == Fighter.State.ATTACK and me.ai_wants_gather() and roll < 0.8:
+		_release("left")
+		_release("right")
+		_hold_super()
+		return
 	match me.state:
 		Fighter.State.DOWN:
 			if roll < 0.5:
@@ -139,6 +165,13 @@ func _decide() -> void:
 		_release("up")
 		_move(toward, 0.25)
 		_press("dash", TAP)
+		return
+
+	# 對手打不到自己(離得遠、被打飛、倒地):按住大招集氣
+	if hazard.is_empty() and me.ai_wants_gather() and roll < 0.7:
+		_release("left")
+		_release("right")
+		_hold_super()
 		return
 
 	# 排在「對手無敵就不出招」之前:對手倒地正是放超必殺的好時機
@@ -275,6 +308,13 @@ func _dodge(hazard: Dictionary) -> void:
 	_release("up")
 	_move(direction, 0.25)
 	_press("dash", TAP)
+
+
+## 按住大招(下 + special)到下一次判斷之後。
+func _hold_super() -> void:
+	var duration := HOLD_BASE + THINK_MAX * think_scale
+	_press("down", duration)
+	_press("special", duration)
 
 
 func _move(direction: String, duration: float) -> void:

@@ -7,11 +7,11 @@ extends RefCounted
 ##   SMASH  牆被撞破:被打飛的人轉著飛出畫面,追擊的人跟著衝出去,畫面逐漸刷白。
 ##   ENTER  換到另一個場景:兩個人從另一邊飛進來,畫面由白淡回來。
 ##   BEATS  追擊:追上去在半空連打幾下,最後一下把人砸到地上。追擊的人回 2 格氣。
-##   FINISH 斬殺(追擊的人有斬殺演出、而且條件成立時,取代 BEATS):被打飛的人掛在半空,
-##          追擊的人落地叫出斬殺用的東西(蛤蟆文太),一刀把人斬倒。
+##   ASSIST 助攻(追擊的人有助攻、而且條件成立時,取代 BEATS 最後砸地的那一下):被打飛的人掛在半空,
+##          追擊的人落地叫出助攻的東西(蛤蟆文太)補上一刀,傷害比砸地更高。
 ## 期間雙方都在「演出」狀態(Fighter.State.SCRIPTED):不會動、不會被別的東西打到。
 
-enum Phase { NONE, SMASH, ENTER, BEATS, FINISH }
+enum Phase { NONE, SMASH, ENTER, BEATS, ASSIST }
 
 const SMASH_TIME := 0.5
 const SMASH_HOLD := 0.1          # 撞破的那一刻先停一下
@@ -34,13 +34,15 @@ const SLAM_DAMAGE := 80
 const SLAM_LAUNCH := Vector2(160, 1500)
 const ENERGY_GAIN := 200         # 追擊完回 2 格氣
 const CHASE_COLOR := Color(1.0, 0.8, 0.45)
-const FINISH_HEIGHT := 250.0     # 斬殺時被打飛的人掛在離地多高
-const FINISH_BACK := 330.0       # 追擊的人落在他後面多遠的地面上
-const FINISH_TOAD := 190.0       # 斬殺的東西出現在他後面多遠的地面上
-const FINISH_SUMMON := 0.4       # 落地後幾秒叫出來
-const FINISH_STRIKE := 0.75      # 叫出來之後幾秒砍中
-const FINISH_END := 0.5          # 砍中之後演出再停留多久
-## 整套追擊的傷害
+const ASSIST_HEIGHT := 250.0     # 助攻時被打飛的人掛在離地多高
+const ASSIST_BACK := 330.0       # 追擊的人落在他後面多遠的地面上
+const ASSIST_AT := 190.0         # 助攻的東西出現在他後面多遠的地面上
+const ASSIST_SUMMON := 0.25      # 落地後幾秒叫出來
+const ASSIST_STRIKE := 0.75      # 叫出來之後幾秒砍中
+const ASSIST_END := 0.45         # 砍中之後演出再停留多久
+const ASSIST_BONUS := 100        # 助攻的那一刀比砸地多多少傷害
+const ASSIST_LAUNCH := Vector2(520, -380)
+## 整套追擊的傷害(有助攻的話再加 ASSIST_BONUS)
 const TOTAL_DAMAGE := BEAT_DAMAGE * 4 + SLAM_DAMAGE
 
 var phase := Phase.NONE
@@ -59,8 +61,8 @@ var on_done: Callable
 var _time := 0.0
 var _beat := 0
 var _spin := 0.0
-var _finisher := false           # 這一次是斬殺
-var _finish_step := 0
+var _assist := false             # 這一次最後一下換成助攻
+var _assist_step := 0
 
 
 func active() -> bool:
@@ -80,8 +82,8 @@ func start(attacker: Fighter, target: Fighter, wall_side: int) -> void:
 	_time = 0.0
 	_beat = 0
 	_spin = 0.0
-	_finisher = chaser.wall_finisher_ready(victim)
-	_finish_step = 0
+	_assist = chaser.wall_assist_ready()
+	_assist_step = 0
 	chaser.input_enabled = false
 	victim.input_enabled = false
 	victim.begin_scripted()
@@ -95,11 +97,11 @@ func start(attacker: Fighter, target: Fighter, wall_side: int) -> void:
 func tick(delta: float) -> void:
 	if phase == Phase.NONE:
 		return
-	if phase == Phase.FINISH and _finish_step == 2:
-		# 斬殺砍中之後對手已經倒下(不在演出狀態了):追擊的人再站一下才收掉
+	if phase == Phase.ASSIST and _assist_step == 2:
+		# 助攻砍中之後對手已經摔出去(不在演出狀態了):追擊的人再站一下才收掉
 		_time += delta
-		_tick_finish(delta)
-		if _time >= FINISH_SUMMON + FINISH_STRIKE + FINISH_END or not chaser.is_scripted():
+		_tick_assist(delta)
+		if _time >= ASSIST_SUMMON + ASSIST_STRIKE + ASSIST_END or not chaser.is_scripted():
 			_finish()
 		return
 	if not chaser.is_scripted() or not victim.is_scripted():
@@ -110,7 +112,7 @@ func tick(delta: float) -> void:
 		Phase.SMASH: _tick_smash(delta)
 		Phase.ENTER: _tick_enter(delta)
 		Phase.BEATS: _tick_beats(delta)
-		Phase.FINISH: _tick_finish(delta)
+		Phase.ASSIST: _tick_assist(delta)
 
 
 func _tick_smash(delta: float) -> void:
@@ -137,13 +139,6 @@ func _tick_enter(delta: float) -> void:
 	on_flash.call(maxf(1.0 - _time / FLASH_FADE, 0.0))
 	if _time >= ENTER_TIME:
 		_time = 0.0
-		if _finisher:
-			phase = Phase.FINISH
-			# 追擊的人落到地面上結印
-			chaser.global_position = Vector2(victim.global_position.x - side * FINISH_BACK, floor_y)
-			chaser.scripted_pose("seal", -1, side)
-			chaser.scripted_callout("斬殺", CHASE_COLOR, "dash")
-			return
 		phase = Phase.BEATS
 		victim.scripted_spin(0.0)
 		chaser.scripted_callout("追擊", CHASE_COLOR, "dash")
@@ -167,7 +162,10 @@ func _tick_beats(delta: float) -> void:
 		_strike(_beat)
 		_beat += 1
 	if _time >= (BEAT_OFFSETS.size() - 1) * BEAT_GAP + SLAM_DELAY:
-		_slam()
+		if _assist:
+			_begin_assist()
+		else:
+			_slam()
 
 
 ## 連打的其中一下:追擊的人閃到對手身邊出手。
@@ -194,26 +192,38 @@ func _slam() -> void:
 	_finish()
 
 
-## 斬殺:被打飛的人慢慢轉著飄在半空;追擊的人叫出斬殺的東西,一刀砍中就打倒。
-func _tick_finish(delta: float) -> void:
+## 連打完不砸地,改成助攻:追擊的人落到地面上結印。
+func _begin_assist() -> void:
+	phase = Phase.ASSIST
+	_time = 0.0
+	_assist_step = 0
+	_spin = 0.0
+	victim.scripted_pose("launched", -1, -side)
+	chaser.global_position = Vector2(victim.global_position.x - side * ASSIST_BACK, floor_y)
+	chaser.scripted_pose("seal", -1, side)
+
+
+## 助攻:被打飛的人慢慢轉著飄在半空;追擊的人叫出助攻的東西,補上一刀把人砍飛。對手血不夠就直接打倒。
+func _tick_assist(delta: float) -> void:
 	_spin += side * 3.0 * delta
-	if _finish_step < 2:
+	if _assist_step < 2:
 		victim.scripted_spin(_spin)
 		victim.global_position.x += side * 30.0 * delta
-		victim.global_position.y = move_toward(victim.global_position.y, floor_y - FINISH_HEIGHT, 160.0 * delta)
-	if _finish_step == 0 and _time >= FINISH_SUMMON:
-		_finish_step = 1
-		chaser.wall_finisher_summon(Vector2(victim.global_position.x - side * FINISH_TOAD, floor_y), side)
-	if _finish_step == 1 and _time >= FINISH_SUMMON + FINISH_STRIKE:
-		_finish_step = 2
+		victim.global_position.y = move_toward(victim.global_position.y, floor_y - ASSIST_HEIGHT, 160.0 * delta)
+	if _assist_step == 0 and _time >= ASSIST_SUMMON:
+		_assist_step = 1
+		chaser.wall_assist_summon(Vector2(victim.global_position.x - side * ASSIST_AT, floor_y), side)
+	if _assist_step == 1 and _time >= ASSIST_SUMMON + ASSIST_STRIKE:
+		_assist_step = 2
 		victim.scripted_spin(0.0)
 		victim.scripted_impact(-side, true)
 		on_flash.call(0.7)
 		chaser._set_energy(chaser.energy + ENERGY_GAIN)
-		victim.scripted_damage(victim.health + 1, chaser, true)
-		# 這一刀一定把人打倒;對手已經不在演出狀態,下面的 tick 檢查會把演出收掉,所以在這裡自己數完剩下的時間
-	if _finish_step == 2:
-		on_flash.call(maxf(0.7 - (_time - FINISH_SUMMON - FINISH_STRIKE) * 3.0, 0.0))
+		if not victim.scripted_damage(SLAM_DAMAGE + ASSIST_BONUS, chaser, true):
+			victim.end_scripted_launched(Vector2(side * ASSIST_LAUNCH.x, ASSIST_LAUNCH.y))
+		# 對手已經不在演出狀態,下面的 tick 檢查會把演出收掉,所以在這裡自己數完剩下的時間
+	if _assist_step == 2:
+		on_flash.call(maxf(0.7 - (_time - ASSIST_SUMMON - ASSIST_STRIKE) * 3.0, 0.0))
 
 
 ## 中途取消(回合或整場重新開始)。

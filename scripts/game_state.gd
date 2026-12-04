@@ -165,8 +165,8 @@ const CHARACTERS: Array[Dictionary] = [
 		"scene": "res://scenes/characters/jiraiya.tscn",
 		"sprites": "res://assets/characters/jiraiya",
 		"hair": Color(0.94, 0.94, 0.9),
-		"skills": ["螺旋丸(1格)/大玉螺旋丸", "毛蝟(2格)/蛤蟆油炎彈", "仙人模式(5格)/超大玉螺旋丸(4格)"],
-		"summary": "氣量上限 5 格\n仙人能量:在場與打中累積\n滿了放大招:進入仙人模式\n持續 40 秒,速攻跳 +20%\n三招與普攻都換成仙人版\n毛蝟:2 秒無敵,尖刺反擊\n蛤蟆油:再按一次點火燒傷\n超大玉:擋不住、必定破壁\n追擊時血 5% 以下:斬殺",
+		"skills": ["螺旋丸(1格)/大玉螺旋丸", "毛蝟(2格)/蛤蟆油炎彈", "仙人模式(3格)/超大玉螺旋丸(4格)"],
+		"summary": "氣量上限 5 格\n仙人能量:按住大招集氣\n6 秒集滿,被打到會中斷\n滿了放大招(3 格):仙人模式\n持續 40 秒,速攻跳 +20%\n螺旋丸:可按住邊走邊凝聚\n最多 3 秒,傷害距離 2 倍\n毛蝟:2 秒無敵,尖刺反擊\n蛤蟆油:再按一次點火燒傷\n超大玉:擋不住、必定破壁\n仙人模式破壁:文太追擊",
 	},
 	{
 		"name": "芙莉蓮",
@@ -226,7 +226,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 12
+const NET_VERSION := 13
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K, "dash": KEY_L,

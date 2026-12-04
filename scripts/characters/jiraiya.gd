@@ -2,17 +2,19 @@ class_name JiraiyaFighter
 extends Fighter
 ## 以自來也為藍本的角色。氣量上限 5 格(在 jiraiya.tscn 設定 max_energy = 500)。
 ##
-## 仙人能量(血條下方的計量條):在場上會慢慢累積,攻擊打中對手累積得更快;整場對戰延續。
-##   滿了之後放大招(5 格氣)進入仙人模式,持續 40 秒(回合結束也會解除,不會帶到下一回合):
+## 仙人能量(血條下方的計量條):只有按住大招(下 + special)才會累積;整場對戰延續。
+##   還沒滿的時候按住大招:站在原地結印集氣,從零到滿要 6 秒;放開就停,被打到會中斷(已經集的留著)。
+##   滿了之後放大招(3 格氣)進入仙人模式,持續 40 秒(回合結束也會解除,不會帶到下一回合):
 ##   持續回氣,移動速度、攻擊力、跳躍力 +20%,普攻與三招都換成仙人模式的版本。
-##   時間到了仙人能量歸零,重新累積。
-## 追擊(破壁)時對手血量低於 5%:改成斬殺,叫出蛤蟆文太一刀斬倒。
+##   時間到了仙人能量歸零,重新集。
+## 仙人模式中破壁:追擊的最後一下換成蛤蟆文太補上一刀,傷害更高(見 wall_break.gd 的 ASSIST)。
 ##
 ## 一般:
 ##   普攻(按六下):手掌推三下;踩對手的頭跳到背後;一腳踢遠再用頭髮勾回身前;一拳揍飛。
-##   螺旋丸(skill,1 格):手上凝出螺旋丸往前衝,打中擊飛。
+##   螺旋丸(skill,1 格):手上凝出螺旋丸往前衝,打中擊飛。點一下馬上衝;按住就邊走邊凝聚
+##     (只能左右走,不能跳、不能出別的招),最多 3 秒,凝聚越久傷害越高、往前推得越遠(滿了是 2 倍)。
 ##   毛蝟(上 + skill,2 格):用頭髮把自己包起來 2 秒,期間什麼都打不到他,尖刺會刺中身邊的人。
-##   仙人模式(下 + special,5 格,仙人能量要滿)。
+##   仙人模式(下 + special,3 格,仙人能量要滿)。
 ## 仙人模式:
 ##   普攻(按六下):手掌推兩下;肩上的蛤蟆吐舌頭兩下;一腳往上踢;跳到對手上方踹回地面,落地一踩把人震飛。
 ##   大玉螺旋丸(skill,1 格):跳起來往斜下方砸,打中的人陷進地面 1 秒不能動。
@@ -34,16 +36,16 @@ const CHEST := Vector2(0, -60)
 
 # 仙人能量
 const SAGE_MAX := 100.0
-const SAGE_PASSIVE := SAGE_MAX / 60.0   # 在場上每秒累積(光站著 60 秒滿)
-const SAGE_PER_HIT := 2.5               # 每打中一下(正常互打大約 40 秒滿)
-const SAGE_COST := 500
+const SAGE_CHARGE_TIME := 6.0           # 按住大招集氣,從零到滿要幾秒
+const SAGE_CHARGE_END := 0.2            # 放開之後收招多久
+const SAGE_AURA_GAP := 0.08             # 集氣時每隔多久冒兩道氣
+const SAGE_COST := 300
 const SAGE_TIME := 40.0                 # 仙人模式持續多久
 const SAGE_CAST := 0.9
 const SAGE_RELEASE := 0.45
 const SAGE_BOOST := 1.2                 # 移動速度、攻擊力
 const SAGE_JUMP := 1.1                  # 起跳速度(跳躍高度大約 +20%)
 const SAGE_REGEN := 6.0                 # 仙人模式每秒回多少氣(20 秒一格)
-const FINISHER_RATIO := 0.05            # 追擊時對手血量低於這個比例就斬殺
 const BUNTA_SCALE := 1.4
 const BUNTA_HEAD := Vector2(96, -404)   # 蛤蟆文太的頭頂(相對牠腳下的地面,牠面向右的時候)
 # 一般普攻:踩頭、踢遠拉回
@@ -62,6 +64,14 @@ const QUAKE_SIZE := Vector2(360, 150)
 # 螺旋丸
 const BALL_COST := 100
 const BALL_COOLDOWN := 3.0
+const BALL_DAMAGE := 175
+const BALL_LUNGE := 1500.0
+const BALL_ACTIVE := 0.20
+const BALL_TAP := 0.12                  # 按不到這麼久算「點一下」,威力和以前一樣
+const BALL_CHARGE_MAX := 3.0            # 最多按住幾秒
+const BALL_CHARGE_SCALE := 2.0          # 按滿之後傷害與往前推的距離是幾倍
+const BALL_CHARGE_SIZE := 1.7           # 按滿之後手上的螺旋丸放大幾倍
+const BALL_REACH := 125.0               # 推出去的判定比腳下遠多少
 const BALL_HAND := Vector2(54, -64)
 # 大玉螺旋丸(仙人)
 const DUNK_RISE := 0.28
@@ -99,6 +109,13 @@ const BIG_SIZE := Vector2(250, 210)
 const BIG_END := 0.4
 const BIG_ESCAPE_LOCK := 0.35           # 最後一下打完之後,還有多久不能脫出(這時已經被打飛去撞牆了)
 const BIG_HAND := Vector2(74, -84)
+# 電腦操作
+const AI_GATHER_ROOM := 380.0           # 對手離這麼遠才敢集氣
+const AI_BALL_TAP_RANGE := 320.0        # 這個距離內螺旋丸點一下就衝得到
+const AI_BALL_RANGE := 760.0            # 更遠就不放螺旋丸了(邊走邊凝聚也追不上)
+const AI_BALL_MARGIN := 70.0            # 打得到的距離扣掉這麼多才放開,免得差一點點
+const AI_BALL_CLOSE := 190.0            # 對手貼到這麼近:不等了,馬上推出去
+const AI_BALL_KEEP := 380.0             # 還沒凝聚夠的時候,和對手至少保持這麼遠
 
 enum Big { NONE, GATHER, GRIND }
 
@@ -108,6 +125,8 @@ var _sage_time := 0.0            # 仙人模式還剩幾秒(故事裡整場都�
 var _sage_shown := -1
 var _sage_locked := false        # 故事:這一場不會累積仙人能量
 var _sage_forced := false        # 故事:這一場從頭到尾都是仙人模式
+var _sage_charging := false      # 正按住大招結印集氣
+var _sage_aura := 0.0
 var _base_damage := 1.0
 var _regen_bank := 0.0
 var _normal_frames: SpriteFrames
@@ -133,6 +152,9 @@ var _tongue_node: ColorRect
 var _ball_move: AttackData
 var _ball_node: Node2D
 var _ball_cooldown := 0.0
+var _ball_charging := false      # 正按著招式一邊走邊凝聚
+var _ball_charge := 0.0          # 已經按住幾秒
+var _ai_ball_target := 0.0       # 電腦這一次想凝聚到幾成才推出去
 
 var _dunking := false
 var _dunk_time := 0.0
@@ -212,7 +234,7 @@ func _build_moves() -> void:
 		_slam_move,
 	]
 	_ground_moves = _normal_moves
-	_ball_move = AttackData.make(175, 0.26, 0.20, 0.34, Vector2(70, -62), Vector2(110, 84), Vector2(540, -500), 0.0, true, 1500.0)
+	_ball_move = AttackData.make(BALL_DAMAGE, 0.26, BALL_ACTIVE, 0.34, Vector2(70, -62), Vector2(110, 84), Vector2(540, -500), 0.0, true, BALL_LUNGE)
 	_ball_move.builds_energy = false
 	_ball_move.color = CHAKRA_COLOR
 	_dunk_hit = AttackData.make(170, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(40, 0), 0.5, false, 0.0)
@@ -272,6 +294,8 @@ func _exit_tree() -> void:
 
 func _clear_moves() -> void:
 	_free_ball()
+	_ball_charging = false
+	_sage_charging = false
 	_free_tongue()
 	_dunking = false
 	_end_needle()
@@ -286,13 +310,23 @@ func _physics_process(delta: float) -> void:
 	if input_enabled:
 		_ball_cooldown = maxf(_ball_cooldown - delta, 0.0)
 	_tick_sage(delta)
+	_tick_sage_charge(delta)
 	_tick_chain()
+	if _ball_charging and state != State.CAST:
+		# 凝聚到一半被打斷:這一顆散掉,照樣進冷卻
+		_ball_charging = false
+		_ball_cooldown = BALL_COOLDOWN
 	_tick_ball()
 	_tick_dunk(delta)
 	_tick_needle(delta)
 	_tick_oil(delta)
 	_tick_big(delta)
-	_status_label.text = "毛蝟 %.1f" % _needle_time if _needle_time > 0.0 else ""
+	if _needle_time > 0.0:
+		_status_label.text = "毛蝟 %.1f" % _needle_time
+	elif _ball_charging:
+		_status_label.text = "凝聚 %d%%" % int(round(_ball_power() * 100.0))
+	else:
+		_status_label.text = ""
 
 
 # ---------- 仙人能量與仙人模式 ----------
@@ -328,8 +362,61 @@ func _tick_sage(delta: float) -> void:
 			else:
 				_emit_sage()
 		return
-	if input_enabled and state != State.KO:
-		_gain_sage(SAGE_PASSIVE * delta)
+
+
+## 現在能不能集仙人能量:還沒進仙人模式、還沒滿(故事裡不會進仙人模式的那一場、當替身的時候都不行)。
+func _can_charge_sage() -> bool:
+	return not _sage and not _sage_locked and puppet_of == null and _sage_energy < SAGE_MAX
+
+
+func sage_charging() -> bool:
+	return _sage_charging
+
+
+func _super_held() -> bool:
+	return _held("super") or (direction_combos and _held("special") and _held("down"))
+
+
+## 按住大招:站在原地結印,開始集仙人能量。
+func _start_sage_charge() -> void:
+	_sage_charging = true
+	_sage_aura = 0.0
+	_callout("凝聚自然能量", SAGE_COLOR, "powerup")
+	_start_cast(SAGE_CHARGE_TIME + 1.0, INF, Callable(), "seal")
+
+
+## 按著就一直集;放開、集滿就收招。被打到的話施法中斷,已經集的留著。
+func _tick_sage_charge(delta: float) -> void:
+	if not _sage_charging:
+		return
+	if state != State.CAST:
+		_sage_charging = false
+		return
+	if _has_sprite:
+		_sprite.speed_scale = 1.0  # 結印的動作照原本的速度播(施法預設會把動畫拉長到整段施法時間)
+	_gain_sage(SAGE_MAX / SAGE_CHARGE_TIME * delta)
+	_sage_aura -= delta
+	if _sage_aura <= 0.0:
+		_sage_aura = SAGE_AURA_GAP
+		_spawn_aura()
+	var full := _sage_energy >= SAGE_MAX
+	if full:
+		_callout("仙人能量已滿", SAGE_COLOR, "parry")
+		_power_burst(SAGE_COLOR, 0.6)
+	if full or not _super_held():
+		_sage_charging = false
+		_cast_duration = _state_time + SAGE_CHARGE_END
+
+
+## 集氣時身邊往上飄的氣(只是畫面效果)。
+func _spawn_aura() -> void:
+	for i in 2:
+		var from := global_position + Vector2(randf_range(-62.0, 62.0), randf_range(-30.0, -4.0))
+		var wisp := _spawn_rect(Vector2(6, randf_range(20.0, 40.0)), _bright(SAGE_COLOR, 1.3), from, 2)
+		var tween := wisp.create_tween()
+		tween.tween_property(wisp, "position:y", wisp.position.y - randf_range(110.0, 170.0), 0.5)
+		tween.parallel().tween_property(wisp, "modulate:a", 0.0, 0.5).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_CUBIC)
+		tween.tween_callback(wisp.queue_free)
 
 
 func _gain_sage(amount: float) -> void:
@@ -393,28 +480,26 @@ func sage_time() -> float:
 	return _sage_time
 
 
-## 用不走攻擊框的招式打對手;打中了仙人能量多一點。
+## 用不走攻擊框的招式打對手。
 func _strike(move: AttackData) -> bool:
-	var landed := _land(move)
-	if landed:
-		_gain_sage(SAGE_PER_HIT)
-	return landed
+	return _land(move)
 
 
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
-	_gain_sage(SAGE_PER_HIT)
 	if move == _ball_move:
-		_spawn_effect("blast", target.global_position + CHEST, _bright(CHAKRA_COLOR, 1.3), 0.7)
+		# 凝聚得越久,炸開得越大
+		var boost := float(_ball_move.damage) / BALL_DAMAGE
+		_spawn_effect("blast", target.global_position + CHEST, _bright(CHAKRA_COLOR, 1.3), 0.7 * boost)
 		Sfx.play("rasengan_burst")
-		screen_shake.emit(9.0)
+		screen_shake.emit(9.0 * boost)
 
 
-## 追擊時對手只剩一點血:改成叫出蛤蟆文太斬殺。
-func wall_finisher_ready(victim: Fighter) -> bool:
-	return victim.health < victim.max_health * FINISHER_RATIO
+## 仙人模式中破壁:追擊的最後一下換成蛤蟆文太補上一刀。
+func wall_assist_ready() -> bool:
+	return _sage
 
 
-func wall_finisher_summon(at: Vector2, side: int) -> void:
+func wall_assist_summon(at: Vector2, side: int) -> void:
 	_callout("通靈之術・蛤蟆文太", SAGE_COLOR, "poof")
 	var toad := _spawn_sheet_effect(FX_DIR, "bunta", at)
 	if toad != null:
@@ -431,8 +516,13 @@ func wall_finisher_summon(at: Vector2, side: int) -> void:
 # ---------- 招式的出手條件 ----------
 
 func _try_character_actions() -> bool:
+	if _super_pressed() and _can_charge_sage():
+		# 仙人能量還沒滿:按住大招是集氣。集氣不算用了一招(呼叫的那一邊會加一,這裡先扣回來)
+		_start_sage_charge()
+		skill_uses -= 1
+		return true
 	if _super_pressed() and energy < super_cost():
-		# 放不出來(仙人能量還沒滿、氣不夠):把這一下按鍵丟掉,免得被當成通用大招
+		# 放不出來(氣不夠):把這一下按鍵丟掉,免得被當成通用大招
 		_buffer.erase("special")
 		_buffer.erase("super")
 		return false
@@ -447,8 +537,8 @@ func _try_character_actions() -> bool:
 			if not _dunking and _spend_energy(BALL_COST):
 				_start_dunk()
 				return true
-		elif _ball_cooldown <= 0.0 and _spend_energy(BALL_COST):
-			_start_ball()
+		elif _ball_cooldown <= 0.0 and not _ball_charging and _spend_energy(BALL_COST):
+			_start_ball_charge()
 			return true
 	return false
 
@@ -468,7 +558,7 @@ func _start_skill2() -> bool:
 	return false
 
 
-## 一般:5 格氣加上仙人能量滿了才能進仙人模式;仙人模式:4 格氣的超大玉螺旋丸。
+## 一般:3 格氣加上仙人能量滿了才能進仙人模式;仙人模式:4 格氣的超大玉螺旋丸。
 func super_cost() -> int:
 	if _sage:
 		return BIG_COST if _big == Big.NONE else max_energy + 1
@@ -484,7 +574,7 @@ func _start_super() -> void:
 
 func skill_cooldown(key: String) -> float:
 	match key:
-		"skill": return 0.0 if _sage else _ball_cooldown
+		"skill": return 0.0 if _sage or _ball_charging else _ball_cooldown
 		"skill2": return _fire_time if _sage else _needle_time
 	return 0.0
 
@@ -577,7 +667,6 @@ func _pull_back() -> void:
 	tween.tween_callback(rope.queue_free)
 	Sfx.play("swing")
 	foe.take_hit(_hair_hit, self)
-	_gain_sage(SAGE_PER_HIT)
 	if foe.state != State.LAUNCHED:
 		return
 	# 算好速度,讓人剛好在最後一拳揮出去的時候落到身前
@@ -640,24 +729,75 @@ func _tick_slam() -> void:
 
 # ---------- 螺旋丸 ----------
 
-func _start_ball() -> void:
+## 按下招式一:螺旋丸在手上凝出來。還按著就邊走邊凝聚,放開(或按滿 3 秒)才往前衝。
+func _start_ball_charge() -> void:
 	_face_opponent()
-	_ball_cooldown = BALL_COOLDOWN
+	_ball_charging = true
+	_ball_charge = 0.0
+	_ai_ball_target = randf_range(0.25, 1.0)
 	_callout("螺旋丸", CHAKRA_COLOR, "rasengan")
-	_start_attack(_ball_move, SPECIAL_STEP)
+	_start_cast(BALL_CHARGE_MAX + 1.0, INF, Callable(), "rasengan_charge")
 	_free_ball()
 	_ball_node = _sheet_prop(NARUTO_FX, "rasengan", Vector2(36, 36), CHAKRA_COLOR)
 	_tick_ball()
 
 
-## 螺旋丸一直在手上(衝刺、大玉往下砸、超大玉凝聚的時候都是);招式結束或被打斷就散掉。
+## 凝聚了幾成(0 到 1)。點一下(按不到 BALL_TAP 秒)是 0,和不能凝聚的時候一樣。
+func _ball_power() -> float:
+	return clampf((_ball_charge - BALL_TAP) / (BALL_CHARGE_MAX - BALL_TAP), 0.0, 1.0)
+
+
+func ball_charging() -> bool:
+	return _ball_charging
+
+
+## 現在放開的話,螺旋丸打得到多遠(從腳下算)。
+func ball_reach() -> float:
+	var lunge := BALL_LUNGE * sqrt(lerpf(1.0, BALL_CHARGE_SCALE, _ball_power()))
+	return lunge * lunge / (2.0 * GROUND_FRICTION) + BALL_REACH
+
+
+## 凝聚螺旋丸的時候:只能左右走,不能跳、不能防禦、不能出別的招。
+func _tick_cast(delta: float) -> void:
+	if not _ball_charging:
+		super(delta)
+		return
+	_face_opponent()
+	_ball_charge += delta
+	var axis := _axis()
+	velocity.x = axis * move_speed() * _slow_factor()
+	_cast_anim = "walk" if axis != 0.0 else "rasengan_charge"
+	if _ball_charge >= BALL_CHARGE_MAX or not _held("skill"):
+		_release_ball()
+
+
+## 把螺旋丸推出去:凝聚越久傷害越高、衝得越遠。
+func _release_ball() -> void:
+	var boost := lerpf(1.0, BALL_CHARGE_SCALE, _ball_power())
+	_ball_charging = false
+	_ball_cooldown = BALL_COOLDOWN
+	_ball_move.damage = int(round(BALL_DAMAGE * boost))
+	# 地面的摩擦力是固定的,所以距離要變成 boost 倍,起步的速度是根號 boost 倍;多滑行的那段時間判定也留著
+	_ball_move.lunge = BALL_LUNGE * sqrt(boost)
+	_ball_move.active = BALL_ACTIVE + (_ball_move.lunge - BALL_LUNGE) / GROUND_FRICTION
+	_face_opponent()
+	_start_attack(_ball_move, SPECIAL_STEP)
+	if boost > 1.0:
+		_spawn_dust(global_position, 4 + int(boost * 3.0), 0.8)
+
+
+## 螺旋丸一直在手上(凝聚、衝刺、大玉往下砸、超大玉凝聚的時候都是);招式結束或被打斷就散掉。
 func _tick_ball() -> void:
 	if not is_instance_valid(_ball_node):
 		return
-	var holding := _dunking or _big != Big.NONE or (state == State.ATTACK and _move == _ball_move)
+	var holding := _ball_charging or _dunking or _big != Big.NONE or (state == State.ATTACK and _move == _ball_move)
 	if not holding:
 		_free_ball()
 		return
+	if _ball_charging:
+		_ball_node.scale = Vector2.ONE * lerpf(1.0, BALL_CHARGE_SIZE, _ball_power())
+		if _has_sprite:
+			_sprite.speed_scale = 1.0  # 走路的動作照原本的速度播
 	var hand := BIG_HAND if _big != Big.NONE else BALL_HAND
 	if state == State.ATTACK and opponent != null:
 		# 衝到對手面前就停下來,不然會整個人穿過去
@@ -964,11 +1104,58 @@ func _tick_big(delta: float) -> void:
 
 # ---------- 電腦操作 ----------
 
-## 仙人能量快滿了就開始存氣(進仙人模式要 5 格);仙人模式裡,有些回合會把氣留給超大玉螺旋丸。
+## 仙人能量集了一半以上就開始留氣(進仙人模式要 3 格);仙人模式裡,有些回合會把氣留給超大玉螺旋丸。
 func ai_saving_energy() -> bool:
 	if _sage:
 		return ai_saves_this_round
-	return not _sage_locked and _sage_energy >= SAGE_MAX * 0.8
+	return not _sage_locked and _sage_energy >= SAGE_MAX * 0.5 and energy < SAGE_COST + NEEDLE_COST
+
+
+## 仙人能量還沒滿、對手又打不到自己(離得遠、被打飛、倒地):按住大招集氣。
+func ai_wants_gather() -> bool:
+	if not _can_charge_sage() or not is_on_floor() or _ball_charging:
+		return false
+	if state == State.ATTACK:
+		# 普攻最後一下把人打飛了:可以取消收招直接集氣
+		return _combo_step == _ground_moves.size() - 1 and not _hit_targets.is_empty() and opponent != null \
+				and opponent.state == State.LAUNCHED
+	if not _sage_charging and state not in [State.IDLE, State.MOVE, State.GUARD]:
+		return false
+	return _ai_opponent_cannot_interrupt(AI_GATHER_ROOM)
+
+
+func ai_gathering() -> bool:
+	return _sage_charging
+
+
+## 正邊走邊凝聚螺旋丸:凝聚到這一次想要的程度、而且打得到對手了就放開;
+## 對手貼上來了也馬上推出去。
+func ai_charging() -> bool:
+	return _ball_charging
+
+
+func ai_charge_done() -> bool:
+	if opponent == null:
+		return true
+	var distance := absf(opponent.global_position.x - global_position.x)
+	if distance <= AI_BALL_CLOSE and not opponent.is_invulnerable():
+		return true
+	if opponent.is_invulnerable() or distance > ball_reach() - AI_BALL_MARGIN:
+		return false  # 對手倒地、無敵,或還打不到:繼續凝聚
+	return _ball_power() >= _ai_ball_target
+
+
+func ai_charge_keeps_away() -> bool:
+	if opponent == null or _ball_power() >= _ai_ball_target:
+		return false
+	return absf(opponent.global_position.x - global_position.x) < AI_BALL_KEEP
+
+
+## 對手在點一下衝不到的地方:先按住,邊走邊凝聚。
+func ai_skill_hold() -> float:
+	if _sage or opponent == null:
+		return 0.0
+	return 0.3 if absf(opponent.global_position.x - global_position.x) > AI_BALL_TAP_RANGE else 0.0
 
 
 func _ai_save_chance() -> float:
@@ -986,7 +1173,7 @@ func ai_skill_range() -> float:
 		return 0.0
 	if _sage:
 		return 0.0 if _dunking else 300.0
-	return 320.0 if _ball_cooldown <= 0.0 else 0.0
+	return AI_BALL_RANGE if _ball_cooldown <= 0.0 and not _ball_charging else 0.0
 
 
 ## 毛蝟:對手貼身的時候用來擋招;蛤蟆油:地上有油就點火,沒有就吐。
