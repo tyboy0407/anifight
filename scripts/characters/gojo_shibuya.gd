@@ -1,6 +1,6 @@
 class_name GojoShibuyaFighter
 extends GojoFighter
-## 五條悟的第三個型態:澀谷事變時的五條悟。在選角畫面長按五條悟的卡片可以選到。
+## 五條悟的第三個型態:澀谷事變時的五條悟。在選角畫面五條悟的說明視窗上方可以選到。
 ## 氣量上限是 5 格(在 gojo_shibuya.tscn 設定 max_energy = 500)。
 ## 沿用五條悟的領域背景,蒼與赫則換成體術和近身的術式。
 ##
@@ -831,3 +831,20 @@ func ai_wants_super() -> bool:
 ## 結印的那一下會被打斷:對手貼在身邊、又不是動彈不得的時候先不放。
 func ai_super_is_safe() -> bool:
 	return opponent.state == State.HITSTUN or _ai_opponent_cannot_interrupt(240.0)
+
+# ---------- 開場演出 ----------
+
+## 開場:雙手插著口袋站著,把眼罩往下一拉,露出六眼。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.35):
+		scripted_pose("domain")
+		_spawn_effect("flash", _intro_point(8.0, 104.0), _bright(FORCE_COLOR), 0.8)
+		Sfx.play("special")
+	if _intro_at(0.5):
+		_intro_line("稍微認真一點吧", FORCE_COLOR)
+	if _intro_at(1.35):
+		scripted_pose("idle")

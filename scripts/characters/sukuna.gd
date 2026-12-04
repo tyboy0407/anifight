@@ -555,3 +555,24 @@ func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
 	_marks.visible = _eye.visible
+
+# ---------- 開場演出 ----------
+
+## 開場:抬起手,三道斬擊憑空劃過面前。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.2):
+		scripted_pose("cast")
+	for index in 3:
+		if _intro_at(0.35 + index * 0.22):
+			var at := _intro_point(70.0 + index * 45.0, 95.0 - index * 28.0)
+			_spawn_effect("cut", at, _bright(SLASH_COLOR), 1.3, facing < 0, (-0.6 + index * 0.6) * facing)
+			Sfx.play("slash")
+			screen_shake.emit(4.0)
+	if _intro_at(0.55):
+		_intro_line("讓我看看你的能耐", BLOOD_COLOR)
+	if _intro_at(1.35):
+		scripted_pose("idle")

@@ -28,6 +28,7 @@ const RANKED_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(
 const RANKED_RESULT_DELAY := 1.4  # 牌位賽打完,過多久跳出結算
 # 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
 const WALL_BREAK_HITS := 2
+const INTRO_PAUSE := 0.25  # 開場演出:一位演完後停多久才換下一位(或開打)
 ## 每個場景的背景圖檔名開頭,以及地板線以下露出來的顏色。破壁一次就換下一個,兩個場景來回換。
 const SCENES: Array[Dictionary] = [
 	{"prefix": "", "ground": Color8(46, 42, 60)},
@@ -60,6 +61,9 @@ var _wall_hits: Array[int] = [0, 0] # 每位玩家用招式把對手打去撞牆
 var _break := WallBreak.new()
 var _wall_break_hits := WALL_BREAK_HITS  # 撞牆幾次會破壁;獨立成變數是為了測試時可以調低
 var _break_pending: Array = []      # 這一格有人撞破了牆:[攻擊方的編號, 哪一邊的牆],下一次推進時開始演出
+var _intro_turn := -1               # 開場演出輪到哪位玩家(0 / 1);-1 是沒有在演
+var _intro_pause := 0.0             # 這一位演完了,還要停多久才換下一位
+var _intro_skip := false            # 單機:玩家按了鍵或點了畫面,跳過剩下的開場演出
 var _flash: ColorRect               # 破壁換場景時蓋住整個畫面的白色
 var _shake_time := 0.0
 var _shake_strength := 0.0
@@ -236,6 +240,7 @@ func _physics_process(delta: float) -> void:
 		_net_frame(delta)
 	else:
 		_tick_break(delta)
+		_tick_intro(delta)
 	if _break.camera_locked():
 		return  # 牆剛被撞破:鏡頭停在原地,看著兩個人飛出畫面
 	var mid := (_fighters[0].global_position.x + _fighters[1].global_position.x) / 2.0
@@ -250,6 +255,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _intro_turn >= 0 and _net == null and (event is InputEventMouseButton or event is InputEventScreenTouch) and event.pressed:
+		_intro_skip = true  # 開場演出中點畫面:跳過
 	if _match_over and event.is_action_pressed("ui_accept"):
 		_on_rematch_requested()
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -365,16 +372,89 @@ func _start_round() -> void:
 	_break_pending.clear()
 	_break.cancel()
 	_round_number += 1
+	_place_fighters()
+	_time_left = ROUND_TIME
+	_hud.set_time(_time_left)
+	if _round_number == 1 and GameState.intros_enabled:
+		_begin_intros()  # 每場的第一回合:雙方先輪流演開場,演完才開打
+	else:
+		_begin_fight()
+
+
+## 把雙方擺回開場的位置與狀態。
+func _place_fighters() -> void:
 	var center := (STAGE_LEFT + STAGE_RIGHT) / 2.0
 	_fighters[0].reset(Vector2(center - SPAWN_GAP, FLOOR_Y), 1)
 	_fighters[1].reset(Vector2(center + SPAWN_GAP, FLOOR_Y), -1)
+
+
+## 這一回合正式開打:雙方可以動了,倒數開始。
+func _begin_fight() -> void:
 	for fighter in _fighters:
 		fighter.input_enabled = true
-	_time_left = ROUND_TIME
-	_hud.set_time(_time_left)
 	_round_active = true
 	_hud.show_message("ROUND %d" % _round_number, 1.2)
 	Sfx.play("round_start")
+
+
+# ---------- 開場演出 ----------
+
+## 每場對戰的第一回合:開打前雙方輪流演一段自己的開場(先 1P 再 2P,內容見各角色的 _intro_step),
+## 演完才出現 ROUND 1。演出期間雙方都不能動、倒數還沒開始。
+## 單機可以按攻擊、跳躍、招式鍵或點畫面跳過;連線對戰照格數演完,雙方才會在同一格開打。
+func _begin_intros() -> void:
+	for fighter in _fighters:
+		fighter.input_enabled = false
+	_round_active = false
+	_intro_skip = false
+	_intro_pause = 0.0
+	_intro_turn = 0
+	_hud.show_message("")  # 上一場的勝負訊息不要留著
+	if _net == null and _story.is_empty():
+		_hud.set_notice("點畫面可以跳過開場" if GameState.touch_enabled else "按攻擊鍵可以跳過開場")
+	_fighters[0].intro_begin()
+
+
+## 每一格推進一次開場演出(單機在 _physics_process,連線對戰在 _sim_tick)。
+func _tick_intro(delta: float) -> void:
+	if _intro_turn < 0:
+		return
+	if _net == null and not _intro_skip:
+		for action: String in ["attack", "jump", "dash", "skill", "special"]:
+			if Input.is_action_just_pressed(GameState.action(1, action)):
+				_intro_skip = true
+	var fighter := _fighters[_intro_turn]
+	if _intro_skip:
+		for each in _fighters:
+			each.intro_end(true)
+		_end_intros()
+		return
+	if _intro_pause > 0.0:
+		_intro_pause -= delta
+		if _intro_pause > 0.0:
+			return
+		_intro_turn += 1
+		if _intro_turn >= _fighters.size():
+			_end_intros()
+		else:
+			_fighters[_intro_turn].intro_begin()
+		return
+	if fighter.intro_tick(delta):
+		fighter.intro_end()
+		_intro_pause = INTRO_PAUSE
+
+
+## 開場演完(或被跳過):演出期間各種計時照樣在跑,所以把雙方重新擺回這一場剛開始的狀態,再正式開打。
+func _end_intros() -> void:
+	_intro_turn = -1
+	_intro_skip = false
+	_intro_pause = 0.0
+	if _net == null and _story.is_empty():
+		_hud.set_notice("")
+	for fighter in _fighters:
+		fighter.new_match()
+	_place_fighters()
+	_begin_fight()
 
 
 func _on_health_changed(current: int, maximum: int, player_index: int) -> void:
@@ -467,6 +547,7 @@ func _sim_tick(delta: float, pressed: int) -> void:
 	for fighter in _fighters:
 		fighter._physics_process(delta)
 	_tick_break(delta)
+	_tick_intro(delta)
 	if _round_active:
 		if not _break.active():  # 演出期間倒數先停著
 			_time_left -= delta
@@ -552,7 +633,7 @@ func _net_receive() -> void:
 ## 把這一格雙方的狀態濃縮成一個數字,和對方算的比對。
 func _net_check() -> void:
 	var parts: Array = [_net_tick, roundi(_time_left * 60.0), _wins[0], _wins[1], _round_number,
-			_wall_hits[0], _wall_hits[1], _scene_index, int(_break.phase)]
+			_wall_hits[0], _wall_hits[1], _scene_index, int(_break.phase), _intro_turn]
 	for fighter in _fighters:
 		parts.append_array([roundi(fighter.global_position.x * 16.0), roundi(fighter.global_position.y * 16.0),
 				fighter.health, fighter.energy, int(fighter.state), fighter.facing])

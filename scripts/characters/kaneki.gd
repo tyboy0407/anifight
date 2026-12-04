@@ -619,3 +619,24 @@ func _update_visual() -> void:
 	_tails.modulate.a = 0.5 if state == State.TELEPORT else 1.0
 	if in_frenzy() and _has_sprite and state != State.KO:
 		_sprite.modulate = _sprite.modulate * Color(1.3, 0.82, 0.82)
+
+# ---------- 開場演出 ----------
+
+## 開場:扳響手指,赫眼一亮。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.2):
+		scripted_pose("cast")
+		_intro_line("1000 減 7 等於多少?", KAGUNE_COLOR)
+		Sfx.play("hit_light")
+	if _intro_at(0.95):
+		scripted_pose("hunt_ready")
+		_power_burst(KAGUNE_COLOR)
+		_spawn_effect("flash", _intro_point(10.0, 100.0), _bright(KAGUNE_COLOR), 0.7)
+		Sfx.play("powerup")
+		screen_shake.emit(6.0)
+	if _intro_at(1.55):
+		scripted_pose("idle")

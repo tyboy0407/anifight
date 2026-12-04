@@ -1194,3 +1194,30 @@ func _update_visual() -> void:
 	# 魔力增幅:整個人泛著淡紫色的光
 	if _amp and _has_sprite and state != State.KO:
 		_sprite.modulate = Color(1.12, 1.05, 1.4) * look_tint
+
+# ---------- 開場演出 ----------
+
+## 開場:從半空中飄下來,腳下亮起魔法陣,落地後舉起法杖。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	global_position = _intro_home + Vector2(0.0, -170.0 * (1.0 - smoothstep(0.0, 0.95, time)))
+	if _intro_at(0.0):
+		scripted_pose("float")
+	if _intro_at(0.25):
+		var circle := _sheet_prop(FX_DIR, "mark", Vector2(120, 10), Color(MANA_COLOR, 0.6))
+		circle.global_position = _intro_home
+		circle.modulate = _bright(MANA_COLOR)
+		circle.z_index = -1
+		_intro_keep(circle)
+	if _intro_at(0.95):
+		scripted_pose("chant")
+		Sfx.play("land")
+	if _intro_at(0.55):
+		_intro_line("我是魔法使芙莉蓮", MANA_COLOR)
+	if _intro_at(1.5):
+		_intro_drop(0, 0.3)
+	if _intro_at(1.6):
+		scripted_pose("idle")

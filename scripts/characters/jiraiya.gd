@@ -1201,3 +1201,29 @@ func ai_super_is_safe() -> bool:
 
 func ai_energy_reserve() -> int:
 	return BALL_COST
+
+# ---------- 開場演出 ----------
+
+## 開場:白煙裡登場,擺出歌舞伎的架式報上名號。
+func intro_length() -> float:
+	return 2.0
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.0):
+		_intro_hide(true)
+	if _intro_at(0.15):
+		var smoke := _spawn_sheet_effect("res://assets/naruto_fx", "poof", global_position)
+		if smoke != null:
+			smoke.scale *= 1.5
+		Sfx.play("poof")
+		_intro_hide(false)
+		scripted_pose("seal")
+	if _intro_at(0.6):
+		scripted_pose("raise")
+		_spawn_effect("landing", global_position)
+		Sfx.play("land")
+		screen_shake.emit(8.0)
+		_intro_line("妙木山蛤蟆仙人,自來也!", SAGE_COLOR)
+	if _intro_at(1.6):
+		scripted_pose("idle")

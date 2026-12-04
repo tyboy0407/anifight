@@ -833,3 +833,32 @@ func ai_energy_reserve() -> int:
 
 func _update_status() -> void:
 	_status_label.text = "咒力滿盈 %d" % ceili(_overflow_time) if overflowing() else ""
+
+# ---------- 開場演出 ----------
+
+## 開場:三顆咒靈玉繞著身體打轉,最後收進手裡。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	var center := _intro_point(0.0, 66.0)
+	if _intro_at(0.15):
+		scripted_pose("cast")
+		for index in 3:
+			_intro_keep(_sheet_prop(FX_DIR, "orb", Vector2(20, 20), CURSE_COLOR))
+		Sfx.play("shikigami")
+	var radius := 64.0 * (1.0 - smoothstep(1.2, 1.5, time))
+	for index in 3:
+		var orb := _intro_node(index)
+		if orb != null:
+			var angle := time * 5.0 + index * TAU / 3.0
+			orb.global_position = center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.45)
+			orb.z_index = 3 if sin(angle) > 0.0 else -1
+	if _intro_at(0.5):
+		_intro_line("來,盡情互相詛咒吧", CURSE_COLOR)
+	if _intro_at(1.5):
+		for index in 3:
+			_intro_drop(index)
+		_spawn_effect("flash", center, _bright(CURSE_COLOR), 1.1)
+		scripted_pose("idle")

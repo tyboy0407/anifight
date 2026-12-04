@@ -404,3 +404,23 @@ func _update_visual() -> void:
 	_hair.visible = _eye.visible
 	if _has_sprite and bound() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
 		_sprite.modulate = Color(1.45, 0.8, 0.75)
+
+# ---------- 開場演出 ----------
+
+## 開場:把狼牙刀掄兩圈,扛在肩上。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.1):
+		scripted_pose("attack1")
+		Sfx.play("swing")
+	if _intro_at(0.5):
+		scripted_pose("attack2")
+		Sfx.play("swing")
+	if _intro_at(0.9):
+		scripted_pose("special")
+		_intro_line("來賺點外快吧", CLEAVER_COLOR)
+	if _intro_at(1.5):
+		scripted_pose("idle")

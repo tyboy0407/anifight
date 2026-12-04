@@ -1065,3 +1065,26 @@ func _update_visual() -> void:
 	# 寫輪眼開著:身上帶一點紅光
 	if _has_sprite and _sharingan and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
 		_sprite.modulate = Color(1.18, 1.0, 1.0)
+
+# ---------- 開場演出 ----------
+
+## 開場:一陣白煙裡瞬身現身,拉起護額露出寫輪眼。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.0):
+		_intro_hide(true)
+	if _intro_at(0.2):
+		_spawn_sheet_effect("res://assets/naruto_fx", "poof", global_position)
+		Sfx.play("poof")
+		_intro_hide(false)
+		scripted_pose("seal")
+	if _intro_at(0.75):
+		scripted_pose("sharingan")
+	if _intro_at(0.95):
+		_spawn_effect("flash", _intro_point(10.0, 104.0), _bright(SHARINGAN_COLOR), 0.7)
+		_intro_line("拷貝忍者,卡卡西", SHARINGAN_COLOR, "special")
+	if _intro_at(1.6):
+		scripted_pose("idle")

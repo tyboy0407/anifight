@@ -541,3 +541,28 @@ func _update_visual() -> void:
 	_hair.visible = _eye.visible
 	if _has_sprite and in_surge() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
 		_sprite.modulate = Color(0.85, 0.95, 1.6)
+
+# ---------- 開場演出 ----------
+
+## 開場:雙手結出影繪,玉犬從腳邊的影子裡探出身來,再沉回影子裡。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	if _intro_at(0.15):
+		scripted_pose("cast")
+		_intro_line("玉犬", DOG_COLOR, "shikigami")
+	if _intro_at(0.3):
+		var dog := _sheet_prop(SUMMONS_FX_DIR, "dog", Vector2(70, 46), DOG_COLOR)
+		dog.global_position = _intro_point(124.0, 0.0)
+		dog.scale = Vector2(facing, 0.05)
+		_intro_keep(dog)
+		_spawn_effect("summon", dog.global_position, _bright(SHADOW_COLOR), 1.0)
+	var hound := _intro_node(0)
+	if hound != null:
+		var rise := smoothstep(0.3, 0.6, time) * (1.0 - smoothstep(1.35, 1.6, time))
+		hound.scale = Vector2(facing, maxf(rise, 0.05))
+	if _intro_at(1.6):
+		_intro_drop(0)
+		scripted_pose("idle")

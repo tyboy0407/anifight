@@ -1,10 +1,10 @@
 extends Control
 ## 選角畫面(電腦對戰與連線對戰共用,從主選單進來)。先選作品系列,再選裡面的角色;按「換系列」(或 Esc)可以回到系列清單,
 ## 已經選好的角色不會取消,所以雙方可以來自不同系列。
-## 雙方各自左右選擇、攻擊鍵確認;都確認後進入對戰。
-## P2 為電腦時,P1 確認自己的角色後,接著用同一組按鍵替電腦選角色。
-## 也可以直接用滑鼠或手指點角色卡片:第一下選自己,第二下選對手。
-## 有多種型態的角色:長按卡片會彈出型態視窗,鍵盤則用上 / 下切換。
+## 雙方各自左右移動游標;按攻擊鍵(或用滑鼠、手指點角色卡片)會跳出角色說明視窗:左邊是立繪,
+## 右邊是招式一、招式二、大招與特殊機制的說明,按「選擇」才選定。都選定後進入對戰。
+## P2 為電腦時,P1 選好自己的角色後,接著用同一組按鍵替電腦選角色。
+## 有多種型態的角色:在說明視窗上方的型態按鈕切換,鍵盤也可以先用上 / 下切換。
 ## 一次只顯示五位角色;角色更多時可以左右拖曳、按兩側的箭頭或用滑鼠滾輪捲動,
 ## 鍵盤的游標移到畫面外也會自動捲過去。
 
@@ -20,9 +20,12 @@ const DOT_SIZE := 10.0
 const DRAG_THRESHOLD := 12.0   # 按住後移動超過這個距離才算拖曳,不然算點選
 const FLICK_SPEED := 600.0     # 放開時的速度超過這個值,就順著甩的方向多捲一位
 const SCROLL_SPEED := 16.0     # 捲動對齊的速度,越大越快到位
-const FORM_CARD_SIZE := Vector2(250, 330)
 const CONFIRM_DELAY := 0.6
-const LONG_PRESS := 0.45  # 按住卡片這麼久就算長按
+const INFO_ART_SIZE := Vector2(320, 384)   # 說明視窗左邊的立繪:80x96 的圖放大四倍
+const INFO_TEXT_WIDTH := 610.0             # 說明視窗右邊文字的寬度
+const INFO_BUTTON_SIZE := Vector2(210, 54)
+const INFO_TITLES: Array[String] = ["招式一", "招式二", "大招", "特殊機制"]
+const INFO_COLORS: Array[Color] = [Color(0.55, 0.8, 1.0), Color(0.6, 0.95, 0.7), Color(1.0, 0.78, 0.4), Color(0.95, 0.62, 0.9)]
 const SERIES_CARD_SIZE := Vector2(300, 330)
 const SERIES_PREVIEW := 3  # 系列卡片上露出幾位角色
 
@@ -45,8 +48,10 @@ var _markers: Array = []  # 每張卡片上的 [P1 標記, P2 標記]
 var _mode_label: Label
 var _status_label: Label
 var _press_card := -1  # 正被按住的卡片;-1 代表沒有
-var _press_time := 0.0
-var _popup: Control  # 型態視窗;沒開啟時是 null
+var _popup: Control  # 角色說明視窗;沒開啟時是 null
+var _popup_body: VBoxContainer  # 視窗裡會跟著型態換的部分
+var _popup_card := -1    # 視窗正在看哪位角色(GameState.CHARACTERS 的索引)
+var _popup_form := 0     # 以及哪個型態
 # 橫向捲動
 var _view: Control            # 只露出五張卡片的視窗
 var _strip: HBoxContainer     # 排著所有卡片的長條,在視窗裡左右移動
@@ -107,21 +112,13 @@ func _process(delta: float) -> void:
 	if _series < 0:
 		return
 	_tick_scroll(delta)
-	if _press_card < 0:
-		return
-	_press_time += delta
-	if _press_time >= LONG_PRESS and GameState.form_count(_press_card) > 1:
-		var card_index := _press_card
-		_press_card = -1
-		_open_form_popup(card_index)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _starting:
 		return
 	if _popup != null:
-		if event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
-			_close_form_popup()
+		_info_input(event)
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1 \
 			and not GameState.touch_enabled and _net == null and not GameState.ranked:
@@ -167,21 +164,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action_pressed(GameState.action(player_id, "down")):
 			_cycle_form(target, 1)
 		elif event.is_action_pressed(GameState.action(player_id, "attack")):
-			_confirmed[target] = true
-			Sfx.play("ui_confirm")
-			_refresh()
-			_try_start()
-			if not _starting:
-				# 接著換另一個游標:先捲到看得到它的地方
-				_ensure_visible(_cursor[_pick_target()])
+			_open_info(_cursor[target], _form[target])
 		else:
 			continue
 		get_viewport().set_input_as_handled()
 		return
 
 
-## 用滑鼠或手指操作角色卡片:點一下選角(先選自己,再選對手),長按開啟型態視窗,
-## 按住左右拖曳則是捲動。選角在放開時才生效,這樣才分得出點一下、長按和拖曳。
+## 用滑鼠或手指操作角色卡片:點一下開啟角色說明視窗(在裡面按「選擇」才選定;先選自己,再選對手),
+## 按住左右拖曳則是捲動。點選在放開時才生效,這樣才分得出點一下和拖曳。
 ## card_index 是 -1 時代表按在卡片之間的空隙:只能拖曳。
 func _on_card_input(event: InputEvent, card_index: int) -> void:
 	if _starting or _popup != null:
@@ -205,7 +196,6 @@ func _on_card_input(event: InputEvent, card_index: int) -> void:
 		_drag_from_scroll = _scroll
 		_drag_velocity = 0.0
 		_press_card = card_index
-		_press_time = 0.0
 	elif _pointer_down:
 		_pointer_down = false
 		var pressed_card := _press_card
@@ -216,7 +206,7 @@ func _on_card_input(event: InputEvent, card_index: int) -> void:
 		elif pressed_card == card_index and card_index >= 0:
 			var target := _pick_target()
 			# 這位玩家已經用鍵盤替這張卡片挑好型態的話就沿用,否則是原本的樣子
-			_pick(card_index, _form[target] if _cursor[target] == card_index else 0)
+			_open_info(card_index, _form[target] if _cursor[target] == card_index else 0)
 
 
 # ---------- 橫向捲動 ----------
@@ -291,7 +281,7 @@ func _drag_to(motion: InputEventMouseMotion) -> void:
 	var moved := motion.global_position.x - _drag_from_x
 	if not _dragging and absf(moved) > DRAG_THRESHOLD:
 		_dragging = true
-		_press_card = -1  # 開始拖曳就不算點選,也不會變成長按
+		_press_card = -1  # 開始拖曳就不算點選
 	if _dragging:
 		_scroll = clampf(_drag_from_scroll - moved, 0.0, _max_scroll())
 		_scroll_target = _scroll
@@ -366,6 +356,9 @@ func _pick(card_index: int, form_index: int) -> void:
 	Sfx.play("ui_confirm")
 	_refresh()
 	_try_start()
+	if not _starting and _series >= 0:
+		# 接著換另一個游標:先捲到看得到它的地方
+		_ensure_visible(_cursor[_pick_target()])
 
 
 func _toggle_fullscreen() -> void:
@@ -467,12 +460,12 @@ func _refresh() -> void:
 		return
 	if GameState.ranked:
 		_mode_label.text = "牌位模式      %s      對手隨機配對      %s" % [Ranked.rank_text(int(Ranked.load_state().rating)),
-				"長按角色可以選擇型態" if GameState.touch_enabled else "W / S 切換型態      Esc 換系列"]
+				"點角色看招式說明" if GameState.touch_enabled else "W / S 切換型態      Esc 換系列"]
 		if not _confirmed[0]:
-			_status_label.text = "點選你的角色" if GameState.touch_enabled else "選擇你的角色:A / D 移動,J 確認"
+			_status_label.text = "點選你的角色" if GameState.touch_enabled else "選擇你的角色:A / D 移動,J 看說明並選擇"
 		return
 	if GameState.touch_enabled:
-		_mode_label.text = "對手由電腦操作      長按角色可以選擇型態"
+		_mode_label.text = "對手由電腦操作      點角色看招式說明"
 		if _max_scroll() > 0.0:
 			_mode_label.text += "      左右滑動看更多角色"
 		if not _confirmed[0]:
@@ -480,16 +473,16 @@ func _refresh() -> void:
 		elif not _confirmed[1]:
 			_status_label.text = "你:%s      點選對手的角色" % _picked_name(0)
 		return
-	_mode_label.text = "P2:%s(F1 切換)      有多種型態的角色:長按卡片,或按 W / S 切換      Esc 換系列" % ("電腦操作" if GameState.cpu_enabled else "玩家操作")
+	_mode_label.text = "P2:%s(F1 切換)      點角色或按確認鍵看招式說明      W / S 切換型態      Esc 換系列" % ("電腦操作" if GameState.cpu_enabled else "玩家操作")
 	if not _confirmed[0]:
-		_status_label.text = "P1 選擇角色:A / D 移動,J 確認"
+		_status_label.text = "P1 選擇角色:A / D 移動,J 看說明並選擇"
 	elif not _confirmed[1]:
 		if GameState.cpu_enabled:
-			_status_label.text = "P1:%s      選擇電腦的角色:A / D 移動,J 確認" % _picked_name(0)
+			_status_label.text = "P1:%s      選擇電腦的角色:A / D 移動,J 看說明並選擇" % _picked_name(0)
 		else:
-			_status_label.text = "P2 選擇角色:← / → 移動,數字鍵盤 1 確認"
+			_status_label.text = "P2 選擇角色:← / → 移動,數字鍵盤 1 看說明並選擇"
 	if not GameState.cpu_enabled and not _confirmed[0] and not _confirmed[1]:
-		_status_label.text = "P1:A / D 移動,J 確認      P2:← / → 移動,數字鍵盤 1 確認"
+		_status_label.text = "P1:A / D 移動,J 選擇      P2:← / → 移動,數字鍵盤 1 選擇"
 
 
 ## 把這一頁第 slot 張卡片上的名字、說明與角色圖換成指定的型態。
@@ -507,95 +500,245 @@ func _show_form(slot: int, form_index: int) -> void:
 	(parts.tag as Label).text = "型態 %d / %d" % [form_index + 1, count] if count > 1 else ""
 
 
-# ---------- 型態視窗 ----------
+# ---------- 角色說明視窗 ----------
 
-func _open_form_popup(card_index: int) -> void:
+## 點了角色(或用鍵盤按確認)先跳出這個視窗:左邊是立繪,右邊是招式一、招式二、大招與特殊機制的說明,
+## 有多種型態的角色上方多一排型態按鈕;下方的「選擇」才是真的選定,「取消」或點視窗外面就關掉。
+func _open_info(card_index: int, form_index: int) -> void:
+	var target := _pick_target()
+	if _confirmed[target]:
+		return
 	Sfx.play("ui_move")
 	_pointer_down = false
+	_press_card = -1
+	_popup_card = card_index
+	_popup_form = clampi(form_index, 0, GameState.form_count(card_index) - 1)
+	# 游標跟著移到這張卡片上,卡片也換成正在看的型態
+	_cursor[target] = card_index
+	_form[target] = _popup_form
+	_refresh()
+
 	_popup = Control.new()
 	_popup.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_popup)
-
-	# 壓暗背景;點空白處取消
+	# 壓暗背景;點視窗外面取消
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.02, 0.05, 0.92)
+	dim.color = Color(0.02, 0.02, 0.05, 0.86)
 	dim.gui_input.connect(_on_popup_backdrop_input)
 	_popup.add_child(dim)
-
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_popup.add_child(center)
 	GameState.fit_to_safe_area(center)
 
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.13, 0.15, 0.23)
+	style.set_corner_radius_all(14)
+	style.set_content_margin_all(18)
+	style.set_border_width_all(2)
+	style.border_color = Color(0.55, 0.65, 1.0, 0.55)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
 	var column := VBoxContainer.new()
-	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_theme_constant_override("separation", 20)
-	center.add_child(column)
-	column.add_child(_label("%s:選擇型態" % GameState.CHARACTERS[card_index].name, 34))
+	column.add_theme_constant_override("separation", 12)
+	panel.add_child(column)
+
+	_popup_body = VBoxContainer.new()
+	_popup_body.add_theme_constant_override("separation", 10)
+	column.add_child(_popup_body)
+
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 28)
+	column.add_child(buttons)
+	var choose := _popup_button("選擇", Color(0.3, 0.5, 0.95), INFO_BUTTON_SIZE, 26)
+	choose.pressed.connect(_confirm_info)
+	buttons.add_child(choose)
+	var cancel := _popup_button("取消", Color(0.3, 0.32, 0.42), INFO_BUTTON_SIZE, 26)
+	cancel.pressed.connect(_close_info.bind(true))
+	buttons.add_child(cancel)
+	_fill_info()
+
+
+## 視窗裡會跟著型態換的部分:名字、型態按鈕、立繪與四段說明。
+func _fill_info() -> void:
+	for child in _popup_body.get_children():
+		_popup_body.remove_child(child)
+		child.queue_free()
+	var info := GameState.form_info(_popup_card, _popup_form)
+	var accent: Color = GameState.SERIES[_series].color if _series >= 0 else Color(0.55, 0.65, 1.0)
+
+	# 最上面一列:名字在左、這是替誰選的在右
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 16)
+	_popup_body.add_child(header)
+	var name_label := _label(info.name, 32)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.add_child(name_label)
+	var count := GameState.form_count(_popup_card)
+	if count > 1:
+		# 型態按鈕:正在看的那個亮起來
+		for form_index in count:
+			var form_name: String = GameState.form_info(_popup_card, form_index).name
+			var tab := _popup_button(form_name, accent.darkened(0.25) if form_index == _popup_form else Color(0.24, 0.26, 0.36),
+					Vector2(0, 40), 17)
+			tab.modulate = Color.WHITE if form_index == _popup_form else Color(1, 1, 1, 0.75)
+			tab.pressed.connect(_show_info_form.bind(form_index))
+			header.add_child(tab)
+	var who := _label(_pick_text(), 17)
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	who.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	who.modulate = Color(1, 1, 1, 0.6)
+	header.add_child(who)
 
 	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 24)
-	column.add_child(row)
-	for form_index in GameState.form_count(card_index):
-		row.add_child(_build_form_card(card_index, form_index))
+	row.add_theme_constant_override("separation", 22)
+	_popup_body.add_child(row)
 
-	var hint := _label("點一個型態出戰,點空白處取消", 18)
-	hint.modulate = Color(1, 1, 1, 0.75)
-	column.add_child(hint)
+	# 左邊:立繪,襯一塊系列顏色的底
+	var art := PanelContainer.new()
+	art.custom_minimum_size = INFO_ART_SIZE
+	var art_style := StyleBoxFlat.new()
+	art_style.bg_color = accent.darkened(0.72)
+	art_style.set_corner_radius_all(10)
+	art_style.set_border_width_all(2)
+	art_style.border_color = accent.darkened(0.3)
+	art.add_theme_stylebox_override("panel", art_style)
+	art.clip_contents = true
+	row.add_child(art)
+	var portrait_path := "%s/portrait.png" % info.get("sprites", "")
+	if ResourceLoader.exists(portrait_path):
+		var picture := TextureRect.new()
+		picture.texture = load(portrait_path)
+		picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		art.add_child(picture)
+	else:
+		# 還沒有立繪的角色:用對戰的像素角色放大頂著
+		var stand := Control.new()
+		stand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stand.custom_minimum_size = Vector2(0, INFO_ART_SIZE.y / 2.0 - 30.0)
+		stand.scale = Vector2(2, 2)
+		art.add_child(stand)
+		_fill_portrait(stand, info, INFO_ART_SIZE.x / 2.0)
+
+	# 右邊:四段說明
+	var texts: Array = info.get("info", [])
+	var skills: Array = info.get("skills", [])
+	var notes := VBoxContainer.new()
+	notes.custom_minimum_size = Vector2(INFO_TEXT_WIDTH, 0)
+	notes.add_theme_constant_override("separation", 9)
+	row.add_child(notes)
+	if texts.size() < INFO_TITLES.size():
+		# 沒有寫說明的角色:退回卡片上的那段摘要
+		texts = [info.get("summary", "")]
+	for index in texts.size():
+		var title: String = INFO_TITLES[index] if texts.size() == INFO_TITLES.size() else "角色說明"
+		if index < skills.size() and texts.size() == INFO_TITLES.size():
+			title = "%s  %s" % [title, skills[index]]
+		var heading := _label(title, 20)
+		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		heading.add_theme_color_override("font_color", INFO_COLORS[index % INFO_COLORS.size()])
+		notes.add_child(heading)
+		var body := _label(texts[index], 17)
+		body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		body.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		body.custom_minimum_size.x = INFO_TEXT_WIDTH
+		body.add_theme_constant_override("line_spacing", 2)
+		body.modulate = Color(1, 1, 1, 0.88)
+		notes.add_child(body)
 
 
-func _close_form_popup() -> void:
+## 視窗右上角那一行小字:這次是替誰選角。
+func _pick_text() -> String:
+	var target := _pick_target()
+	if _net != null or GameState.ranked or (target == 0 and GameState.touch_enabled):
+		return "選擇你的角色"
+	if target == 0:
+		return "選擇 P1 的角色"
+	if GameState.cpu_enabled:
+		return "選擇對手(電腦)的角色"
+	return "選擇 P2 的角色"
+
+
+func _popup_button(text: String, color: Color, min_size: Vector2, font_size: int) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = min_size
+	button.add_theme_font_size_override("font_size", font_size)
+	for state: String in ["normal", "hover", "pressed"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = color if state == "normal" else (color.lightened(0.12) if state == "hover" else color.darkened(0.15))
+		style.set_corner_radius_all(8)
+		style.content_margin_left = 16
+		style.content_margin_right = 16
+		style.content_margin_top = 6
+		style.content_margin_bottom = 6
+		button.add_theme_stylebox_override(state, style)
+	return button
+
+
+## 在視窗裡換成另一個型態來看。
+func _show_info_form(form_index: int) -> void:
+	if _popup == null or form_index == _popup_form:
+		return
+	_popup_form = posmod(form_index, GameState.form_count(_popup_card))
+	var target := _pick_target()
+	if not _confirmed[target] and _cursor[target] == _popup_card:
+		_form[target] = _popup_form
+		_refresh()
+	Sfx.play("ui_move")
+	_fill_info()
+
+
+## 按下「選擇」:用視窗裡正在看的型態出戰。
+func _confirm_info() -> void:
+	if _popup == null:
+		return
+	var card_index := _popup_card
+	var form_index := _popup_form
+	_close_info()
+	_pick(card_index, form_index)
+
+
+func _close_info(with_sound: bool = false) -> void:
 	if _popup != null:
+		if with_sound:
+			Sfx.play("ui_move")
 		_popup.queue_free()
 		_popup = null
+		_popup_body = null
+		_popup_card = -1
 
 
 func _on_popup_backdrop_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_close_form_popup()
+		_close_info(true)
 
 
-func _on_form_card_input(event: InputEvent, card_index: int, form_index: int) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_close_form_popup()
-		_pick(card_index, form_index)
-
-
-func _build_form_card(card_index: int, form_index: int) -> PanelContainer:
-	var info := GameState.form_info(card_index, form_index)
-	var card := PanelContainer.new()
-	card.custom_minimum_size = FORM_CARD_SIZE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.2, 0.23, 0.35)
-	style.set_corner_radius_all(10)
-	style.set_content_margin_all(16)
-	style.set_border_width_all(2)
-	style.border_color = Color(0.55, 0.65, 1.0, 0.7)
-	card.add_theme_stylebox_override("panel", style)
-	card.gui_input.connect(_on_form_card_input.bind(card_index, form_index))
-
-	var box := VBoxContainer.new()
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_theme_constant_override("separation", 10)
-	card.add_child(box)
-	var portrait := Control.new()
-	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	portrait.custom_minimum_size = Vector2(0, 140)
-	box.add_child(portrait)
-	_fill_portrait(portrait, info, FORM_CARD_SIZE.x - 32)
-	var name_label := _label("", 28)
-	_set_name(name_label, info.name, 28, FORM_CARD_SIZE.x - 32)
-	box.add_child(name_label)
-	var summary := _label(info.summary, 15)
-	summary.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	summary.custom_minimum_size.x = FORM_CARD_SIZE.x - 32
-	summary.modulate = Color(1, 1, 1, 0.85)
-	box.add_child(summary)
-	return card
+## 視窗開著時的鍵盤操作:確認鍵 = 選擇,Esc / Backspace = 取消,方向鍵換型態。雙方的按鍵都可以用。
+func _info_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode in [KEY_ESCAPE, KEY_BACKSPACE]:
+		get_viewport().set_input_as_handled()
+		_close_info(true)
+		return
+	for player_id in [1, 2]:
+		if event.is_action_pressed(GameState.action(player_id, "attack")):
+			get_viewport().set_input_as_handled()
+			_confirm_info()
+			return
+		for step_action: Array in [["left", -1], ["up", -1], ["right", 1], ["down", 1]]:
+			if event.is_action_pressed(GameState.action(player_id, step_action[0])):
+				get_viewport().set_input_as_handled()
+				_show_info_form(_popup_form + int(step_action[1]))
+				return
 
 
 # ---------- 介面 ----------
@@ -619,7 +762,7 @@ func _build_ui() -> void:
 ## 換到另一頁:series_index 是 -1 時顯示系列清單,否則顯示那個系列的角色清單。
 ## 已經確認的選角不受影響。
 func _show_page(series_index: int) -> void:
-	_close_form_popup()
+	_close_info()
 	if _page != null:
 		_safe_controls.erase(_page)
 		_page.queue_free()
@@ -1179,10 +1322,7 @@ func _net_input(event: InputEvent) -> void:
 	elif event.is_action_pressed(GameState.action(0, "down")):
 		_cycle_form(me, 1)
 	elif event.is_action_pressed(GameState.action(0, "attack")):
-		_confirmed[me] = true
-		Sfx.play("ui_confirm")
-		_refresh()
-		_try_start()
+		_open_info(_cursor[me], _form[me])
 	else:
 		return
 	get_viewport().set_input_as_handled()
@@ -1200,7 +1340,7 @@ func _refresh_net_text() -> void:
 		_status_label.text = "%s      %s" % ["點選系列" if _series < 0 else "點選你的角色", foe]
 	else:
 		_status_label.text = "%s:A / D 移動,J 確認      %s" % ["選擇系列" if _series < 0 else "選擇你的角色", foe]
-	var hint := "長按角色可以選擇型態" if GameState.touch_enabled else "W / S 切換型態   Esc 換系列"
+	var hint := "點角色看招式說明" if GameState.touch_enabled else "W / S 切換型態   Esc 換系列"
 	_mode_label.text = "連線對戰   房間 %s   %s      %s" % [_net.code, _net.describe(), hint]
 
 
@@ -1223,6 +1363,7 @@ func _net_start(start: Dictionary) -> void:
 		_cursor[player_index] = clampi(int(picks[player_index]), 0, GameState.CHARACTERS.size() - 1)
 		_form[player_index] = clampi(int(forms[player_index]), 0, GameState.form_count(_cursor[player_index]) - 1)
 	_confirmed = [true, true]
+	_close_info()
 	GameState.net_seed = int(start.get("seed", 0))
 	GameState.net_delay = clampi(int(start.get("delay", 6)), 1, 20)
 	_refresh()

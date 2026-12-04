@@ -130,6 +130,11 @@ var _pad_before := 0  # 上一格按著哪些鍵
 var direction_combos: bool = true
 ## 整個人的染色(故事裡用同一套圖的另一個人);一般對戰是白色,也就是不染。
 var look_tint := Color.WHITE
+var _intro_clock := -1.0          # 開場演出演到第幾秒;-1 是沒有在演
+var _intro_before := -1.0         # 上一格演到第幾秒(判斷「剛好演到某個時間點」用)
+var _intro_home := Vector2.ZERO   # 開場演出開始時站的位置;演完回到這裡
+var _intro_label: Label             # 開場的台詞浮字
+var _intro_props: Array[Node] = []  # 開場演出放在場上的東西,演完(或被跳過)一起清掉
 ## 造成傷害的倍率、累積氣量的倍率。故事模式的成長與敵人強度用(見 apply_story);一般對戰都是 1。
 var damage_scale := 1.0
 var energy_gain_scale := 1.0
@@ -1166,6 +1171,141 @@ func end_scripted(fall: Vector2 = Vector2.ZERO) -> void:
 	_stop_tumble()
 	velocity = fall
 	_set_state(State.JUMP if not is_on_floor() or fall.y < 0.0 else State.IDLE, true)
+
+
+# ---------- 開場演出 ----------
+
+## 每場對戰第一回合開打前,雙方輪流演一段自己的開場(由對戰場景呼叫,見 main.gd 的 _begin_intros)。
+## 各角色覆寫 _intro_step() 排自己的演出、intro_length() 決定演多久。演出只有畫面與聲音,
+## 不能動到血量、氣量這些會影響勝負的東西;演完後對戰場景會把雙方重新擺回開場的狀態。
+func intro_begin() -> void:
+	begin_scripted()
+	_intro_clock = 0.0
+	_intro_before = -1.0
+	_intro_home = global_position
+	_intro_props.clear()
+
+
+func intro_active() -> bool:
+	return _intro_clock >= 0.0
+
+
+## 推進一格;演完了回傳 true。
+func intro_tick(delta: float) -> bool:
+	if _intro_clock < 0.0:
+		return true
+	_intro_step(_intro_clock)
+	_intro_before = _intro_clock
+	_intro_clock += delta
+	return _intro_clock >= intro_length()
+
+
+## 演完或被跳過:清掉場上的道具,人回到原位站好。
+func intro_end(skipped: bool = false) -> void:
+	if skipped and is_instance_valid(_intro_label):
+		_intro_label.queue_free()  # 自己演完的話,台詞留著自己淡出
+	if _intro_clock < 0.0:
+		return
+	_intro_clock = -1.0
+	for prop in _intro_props:
+		if is_instance_valid(prop):
+			prop.queue_free()
+	_intro_props.clear()
+	_intro_hide(false)
+	global_position = _intro_home
+	velocity = Vector2.ZERO
+	_set_state(State.IDLE, true)
+	_update_visual()
+
+
+## 這段開場演多久(秒)。
+func intro_length() -> float:
+	return 1.6
+
+
+## 排演出:time 是演到第幾秒,每一格呼叫一次。預設是大喝一聲、腳下湧出一陣力量。
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.25):
+		scripted_pose("burst")
+		_power_burst(Color(1.0, 0.9, 0.6))
+		Sfx.play("powerup")
+		screen_shake.emit(5.0)
+	if _intro_at(1.1):
+		scripted_pose("idle")
+
+
+## 這一格是不是剛好演到第 at 秒(每個時間點只會是 true 一次)。
+func _intro_at(at: float) -> bool:
+	return _intro_clock >= at and _intro_before < at
+
+
+## 開場的台詞:浮在頭上的一句話。比招式名稱的浮字停得久,整句看得完才淡出;演出被跳過就馬上消失。
+func _intro_line(text: String, color: Color, sound: String = "") -> void:
+	if not sound.is_empty():
+		Sfx.play(sound)
+	if is_instance_valid(_intro_label):
+		_intro_label.queue_free()
+	var label := Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 36)
+	label.add_theme_color_override("font_color", color.lightened(0.4))
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 8)
+	label.size = Vector2(560, 56)
+	label.position = _intro_home + Vector2(-280, -212)
+	label.z_index = 4
+	get_parent().add_child(label)
+	_intro_label = label
+	var tween := label.create_tween()
+	tween.tween_property(label, "position:y", label.position.y - 16.0, 1.0)
+	tween.tween_property(label, "modulate:a", 0.0, 0.3)
+	tween.tween_callback(label.queue_free)
+
+
+## 演出中把人藏起來 / 現身(瞬身登場用)。
+func _intro_hide(hidden: bool) -> void:
+	if _has_sprite:
+		_sprite.visible = not hidden
+
+
+## 身體附近的一個點在場景裡的位置:forward 是往面向的方向幾像素,up 是離腳底多高。
+func _intro_point(forward: float, up: float) -> Vector2:
+	return global_position + Vector2(facing * forward, -up)
+
+
+## 把演出放在場上的東西記下來,演完自動清掉;回傳它在清單裡是第幾個。
+func _intro_keep(node: Node) -> int:
+	_intro_props.append(node)
+	return _intro_props.size() - 1
+
+
+## 清單裡第幾個道具(Node2D);已經消失或不是 Node2D 就回傳 null。
+func _intro_node(index: int) -> Node2D:
+	if index < 0 or index >= _intro_props.size() or not is_instance_valid(_intro_props[index]):
+		return null
+	return _intro_props[index] as Node2D
+
+
+## 同上,道具是色塊 / 光球(_spawn_rect 做出來的)的版本。
+func _intro_rect(index: int) -> ColorRect:
+	if index < 0 or index >= _intro_props.size() or not is_instance_valid(_intro_props[index]):
+		return null
+	return _intro_props[index] as ColorRect
+
+
+## 把清單裡第幾個道具拿掉;fade 大於 0 就先淡出這麼多秒。
+func _intro_drop(index: int, fade: float = 0.0) -> void:
+	if index < 0 or index >= _intro_props.size() or not is_instance_valid(_intro_props[index]):
+		return
+	var node := _intro_props[index]
+	if fade <= 0.0 or not (node is CanvasItem):
+		node.queue_free()
+		return
+	var tween := node.create_tween()
+	tween.tween_property(node, "modulate:a", 0.0, fade)
+	tween.tween_callback(node.queue_free)
 
 
 ## 給觸控按鈕的提示:招式一現在是不是強化版(是的話按鈕周圍會冒出黑閃的光芒)。

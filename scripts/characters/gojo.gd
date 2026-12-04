@@ -367,3 +367,29 @@ func _make_orb(orb_size: float, color: Color, center: Vector2, style: String = "
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
+
+# ---------- 開場演出 ----------
+
+## 開場:抬手在指尖凝聚一顆「蒼」,越轉越大,最後隨手捏散。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	var hand := _intro_point(34.0, 100.0)
+	if _intro_at(0.15):
+		scripted_pose("cast")
+		_intro_keep(_spawn_rect(Vector2(14, 14), BLUE_COLOR, hand, 3))
+		Sfx.play("blue")
+	if _intro_at(0.45):
+		_intro_line("因為我是最強的", BLUE_COLOR)
+	var orb := _intro_rect(0)
+	if orb != null and time < 1.25:
+		var size := lerpf(14.0, 76.0, clampf((time - 0.15) / 1.0, 0.0, 1.0))
+		orb.size = Vector2(size, size)
+		orb.position = hand - orb.size / 2.0
+	if _intro_at(1.25):
+		_intro_drop(0)
+		_spawn_effect("flash", hand, _bright(BLUE_COLOR), 1.2)
+		screen_shake.emit(5.0)
+		scripted_pose("idle")

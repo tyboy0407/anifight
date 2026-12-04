@@ -896,3 +896,28 @@ func _update_visual() -> void:
 	_hair.visible = _eye.visible
 	if _has_sprite and _buff_time > 0.0 and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH]:
 		_sprite.modulate = Color(0.8, 1.15, 1.5)
+
+# ---------- 開場演出 ----------
+
+## 開場:拔刀,里香的身影在背後浮現又散去。
+func intro_length() -> float:
+	return 2.0
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.15):
+		scripted_pose("iai")
+		Sfx.play("swing")
+	if _intro_at(0.55):
+		var rika := _sheet_prop(SUMMONS_FX_DIR, "rika", Vector2(90, 150), Color(RIKA_COLOR, 0.5))
+		rika.global_position = _intro_point(-78.0, 0.0)
+		rika.scale.x = facing
+		rika.z_index = -1
+		rika.modulate = Color(1, 1, 1, 0)
+		rika.create_tween().tween_property(rika, "modulate:a", 0.8, 0.3)
+		_intro_keep(rika)
+		_intro_line("里香,借我力量", RIKA_COLOR, "rika_summon")
+	if _intro_at(1.45):
+		_intro_drop(0, 0.35)
+	if _intro_at(1.6):
+		scripted_pose("idle")

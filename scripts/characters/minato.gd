@@ -1133,3 +1133,38 @@ func ai_super_is_safe() -> bool:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
+
+# ---------- 開場演出 ----------
+
+## 開場:場上先飛來一把飛雷神苦無插在地上,接著一道金色的閃光,人已經站在苦無旁邊。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	var ground := _intro_home + Vector2(facing * 26.0, -12.0)
+	if _intro_at(0.0):
+		_intro_hide(true)
+		var kunai := _prop("kunai", Vector2(44, 10), BLADE_COLOR)
+		kunai.rotation = PI / 2.0 - facing * 0.5
+		_intro_keep(kunai)
+	var flying := _intro_node(0)
+	if flying != null and time < 0.35:
+		var left := 1.0 - time / 0.35
+		flying.global_position = ground + Vector2(-facing * 170.0 * left, -320.0 * left)
+	if _intro_at(0.35):
+		_intro_drop(0)
+		var planted := _prop("kunai_still", Vector2(44, 10), BLADE_COLOR)
+		planted.global_position = ground
+		planted.rotation = PI / 2.0 - facing * 0.4
+		_intro_keep(planted)
+		Sfx.play("kunai")
+	if _intro_at(0.7):
+		_intro_hide(false)
+		_appear_effect(FLASH_COLOR)
+		_spawn_effect("flash", _intro_point(0.0, 60.0), _bright(FLASH_COLOR), 1.4)
+		scripted_pose("special")
+		_intro_line("木葉的黃色閃光", FLASH_COLOR, "teleport")
+	if _intro_at(1.35):
+		_intro_drop(1)
+		scripted_pose("idle")

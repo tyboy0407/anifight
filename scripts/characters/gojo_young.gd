@@ -1,6 +1,6 @@
 class_name GojoYoungFighter
 extends Fighter
-## 五條悟的另一個型態:青年五條悟。在選角畫面長按五條悟的卡片可以選到。
+## 五條悟的另一個型態:青年五條悟。在選角畫面五條悟的說明視窗上方可以選到。
 ## 氣量上限是 5 格(在 gojo_young.tscn 設定 max_energy = 500)。
 ##
 ## 被動
@@ -473,3 +473,24 @@ func _update_visual() -> void:
 		_aura.color.a = 0.18 + 0.1 * sin(Time.get_ticks_msec() / 110.0)
 		if _has_sprite and state != State.KO:
 			_sprite.modulate = Color(0.85, 1.1, 1.35)
+
+# ---------- 開場演出 ----------
+
+## 開場:整個人緩緩浮上半空(覺醒之後的樣子),說完那句話再落回地面。
+func intro_length() -> float:
+	return 2.0
+
+
+func _intro_step(time: float) -> void:
+	var lift := smoothstep(0.1, 0.6, time) * (1.0 - smoothstep(1.4, 1.9, time))
+	global_position = _intro_home + Vector2(0.0, -70.0 * lift)
+	if _intro_at(0.1):
+		scripted_pose("burst")
+		_power_burst(INFINITY_COLOR)
+		Sfx.play("infinity")
+	if _intro_at(0.6):
+		_intro_line("天上天下,唯我獨尊", INFINITY_COLOR)
+		_spawn_effect("flash", _intro_point(0.0, 60.0), _bright(BLUE_COLOR), 1.6)
+		screen_shake.emit(6.0)
+	if _intro_at(1.9):
+		scripted_pose("idle")

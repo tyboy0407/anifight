@@ -1364,3 +1364,26 @@ func _update_status() -> void:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
+
+# ---------- 開場演出 ----------
+
+## 開場:千鳥在手上劈啪作響,隨後一甩手把雷散掉。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.15):
+		scripted_pose("chidori_charge")
+		_intro_keep(_sheet_prop(FX_DIR, "chidori", Vector2(40, 40), LIGHTNING_COLOR))
+		Sfx.play("chidori")
+	var hand := global_position + Vector2(CHIDORI_LOW.x * facing, CHIDORI_LOW.y)
+	var spark := _intro_node(0)
+	if spark != null:
+		spark.global_position = hand
+	if _intro_at(0.45):
+		_intro_line("我要斬斷這一切", LIGHTNING_COLOR)
+	if _intro_at(1.2):
+		_spawn_sheet_effect(FX_DIR, "zap", hand)
+		_intro_drop(0)
+		scripted_pose("idle")

@@ -333,3 +333,25 @@ func _update_visual() -> void:
 	_hair.visible = _eye.visible
 	if _has_sprite and in_flow() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
 		_sprite.modulate = Color(1.35, 0.85, 0.85)
+
+# ---------- 開場演出 ----------
+
+## 開場:空揮兩拳暖身,第三拳拳頭上迸出黑閃的火花。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.1):
+		scripted_pose("attack1")
+		Sfx.play("swing")
+	if _intro_at(0.45):
+		scripted_pose("attack2")
+		Sfx.play("swing")
+	if _intro_at(0.85):
+		scripted_pose("special")
+		_spawn_effect("blackflash", _intro_point(46.0, 76.0), Color.WHITE, 0.7, facing < 0)
+		_intro_line("我要上了!", FLASH_COLOR, "black_flash")
+		screen_shake.emit(6.0)
+	if _intro_at(1.45):
+		scripted_pose("idle")

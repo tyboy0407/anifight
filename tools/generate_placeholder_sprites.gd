@@ -143,25 +143,29 @@ const STYLES := [
 		"eye": Color(0.95, 0.12, 0.14),
 		"moves": "kakashi",
 	},
-	# 漩渦鳴人:金色刺蝟頭、木葉護額、橘色外套(肩膀是黑的)與橘色褲子,臉頰上有鬍鬚紋。有自己的出招動作(見 _naruto_animations)。
+	# 漩渦鳴人(疾風傳的造型):金色刺蝟頭、黑色的木葉護額(兩條長長的帶子垂在腦後)、臉頰上有鬍鬚紋。
+	# 橘黑兩色的外套:肩膀、上胸和上臂是黑的,下半截和前臂是橘的,黑色高領、正面一條黑色拉鍊;
+	# 橘色褲子,右腿綁著繃帶與忍具包,腳上是露趾的黑色涼鞋。有自己的出招動作(見 _naruto_animations)。
 	# 尾獸爆走時換成另一套(naruto_kyuubi):紅色的眼睛、壓低身體的站姿,全身包著一層紅色的查克拉外衣(頭上兩隻狐耳)。
 	# 背後的尾巴不在圖裡,由遊戲另外畫(scripts/kagune_tails.gd)。
 	{
 		"id": "naruto",
 		"hair": Color(0.99, 0.82, 0.2), "spiky": true, "blindfold": false, "marks": false,
-		"top": Color(0.96, 0.5, 0.12), "sleeve": Color(0.96, 0.5, 0.12),
-		"pants": Color(0.93, 0.45, 0.1), "sash": Color(0, 0, 0, 0),
-		"eye": Color(0.25, 0.55, 0.98), "headband": Color(0.13, 0.14, 0.2), "tall_hair": true,
-		"yoke": Color(0.13, 0.13, 0.17), "whiskers": Color(0.5, 0.32, 0.28),
+		"top": Color(0.97, 0.52, 0.1), "sleeve": Color(0.97, 0.52, 0.1),
+		"pants": Color(0.94, 0.47, 0.09), "sash": Color(0, 0, 0, 0),
+		"eye": Color(0.25, 0.55, 0.98), "headband": Color(0.1, 0.1, 0.14), "tall_hair": true,
+		"whiskers": Color(0.5, 0.32, 0.28),
+		"jacket_top": Color(0.12, 0.12, 0.16), "band_tails": true, "holster": true, "sandals": true,
 		"moves": "naruto",
 	},
 	{
 		"id": "naruto_kyuubi",
 		"hair": Color(0.99, 0.78, 0.18), "spiky": true, "blindfold": false, "marks": false,
-		"top": Color(0.96, 0.5, 0.12), "sleeve": Color(0.96, 0.5, 0.12),
-		"pants": Color(0.93, 0.45, 0.1), "sash": Color(0, 0, 0, 0),
-		"eye": Color(0.96, 0.12, 0.1), "headband": Color(0.13, 0.14, 0.2), "tall_hair": true,
-		"yoke": Color(0.13, 0.13, 0.17), "whiskers": Color(0.2, 0.08, 0.08), "thick_whiskers": true,
+		"top": Color(0.97, 0.52, 0.1), "sleeve": Color(0.97, 0.52, 0.1),
+		"pants": Color(0.94, 0.47, 0.09), "sash": Color(0, 0, 0, 0),
+		"eye": Color(0.96, 0.12, 0.1), "headband": Color(0.1, 0.1, 0.14), "tall_hair": true,
+		"whiskers": Color(0.2, 0.08, 0.08), "thick_whiskers": true,
+		"jacket_top": Color(0.12, 0.12, 0.16), "band_tails": true, "holster": true, "sandals": true,
 		"cloak": Color(0.9, 0.2, 0.08), "cloak_glow": Color(1.0, 0.5, 0.16, 0.6), "hunched": true,
 		"moves": "naruto",
 	},
@@ -1285,6 +1289,8 @@ func _draw_figure(p: Dictionary) -> void:
 
 	# 遠側的手腳先畫,顏色較暗
 	_draw_limb(shoulder, p.get("elbow_b"), p.hand_b, sleeve.darkened(1.0 - BACK_SHADE), 3)
+	if _style.has("jacket_top"):
+		_draw_upper_arm(shoulder, p.get("elbow_b"), p.hand_b, (_style.jacket_top as Color).darkened(1.0 - BACK_SHADE))
 	if not p.get("pocket_b", false):  # 插在口袋裡的手不畫手掌
 		_fill(p.hand_b + Vector2i(-1, -1), Vector2i(3, 3), _skin().darkened(1.0 - BACK_SHADE))
 	if _style.has("pox"):
@@ -1293,6 +1299,8 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_long_hair(shoulder, p.hip, _style.hair)
 	_draw_limb(p.hip + Vector2i(-1, 0), p.get("knee_b"), p.foot_b, pants.darkened(1.0 - BACK_SHADE), 3)
 	_fill(p.foot_b + Vector2i(-1, -1), Vector2i(4, 2), _foot_color().darkened(1.0 - BACK_SHADE) if _style.get("barefoot", false) else SHOE)
+	if _style.get("sandals", false):
+		_fill(p.foot_b + Vector2i(2, -1), Vector2i(1, 2), _skin().darkened(1.0 - BACK_SHADE))
 	if _style.has("boots"):
 		_draw_boot(p.hip, p.get("knee_b"), p.foot_b, (_style.boots as Color).darkened(1.0 - BACK_SHADE))
 
@@ -1328,6 +1336,14 @@ func _draw_figure(p: Dictionary) -> void:
 	if _style.has("yoke"):
 		# 外套的肩膀是另一個顏色
 		_fill(shoulder + Vector2i(-3, -1), Vector2i(6, 3), _style.yoke)
+	if _style.has("jacket_top"):
+		# 兩色的外套:肩膀到上胸是另一個顏色,正面一條同色的拉鍊一路到下襬,領子也是同一個顏色
+		var dark: Color = _style.jacket_top
+		var chest := Vector2i(Vector2(shoulder).lerp(Vector2(p.hip), 0.2).round())
+		_draw_line(shoulder, chest, dark, 6)
+		_draw_line(shoulder + Vector2i(2, 1), chest + Vector2i(2, 0), dark.lightened(0.14), 1)
+		_draw_line(chest + Vector2i(1, 0), p.hip + Vector2i(1, -3), dark, 1)
+		_fill(p.hip + Vector2i(-3, -2), Vector2i(7, 1), dark)
 	if _style.has("shoulder_toad"):
 		# 仙人模式:蹲在後肩上的小蛤蟆(一團綠色、兩顆凸出來的眼睛)
 		var toad: Color = _style.shoulder_toad
@@ -1336,6 +1352,8 @@ func _draw_figure(p: Dictionary) -> void:
 		_fill(shoulder + Vector2i(-2, -5), Vector2i(1, 1), toad.lightened(0.5))
 		_fill(shoulder + Vector2i(-5, -2), Vector2i(4, 1), toad.darkened(0.3))
 	_fill(p.neck + Vector2i(-1, -1), Vector2i(3, 2), _skin())
+	if _style.has("jacket_top"):
+		_fill(p.neck + Vector2i(-2, 0), Vector2i(5, 1), _style.jacket_top)
 	if _style.has("trim"):
 		# 滾金邊的短外套:領口一圈金色、正面一條金色的門襟上兩顆深色的釦子、下襬一道金邊,底下是深色的腰帶
 		var gold: Color = _style.trim
@@ -1361,6 +1379,15 @@ func _draw_figure(p: Dictionary) -> void:
 		_fill(p.neck + Vector2i(-5, 0), Vector2i(9, 3), _style.hood)
 		_fill(p.neck + Vector2i(-6, -2), Vector2i(3, 4), _style.hood)
 
+	if _style.get("band_tails", false):
+		# 護額的兩條長帶子:從後腦順著軀幹的方向往後垂(倒地時跟著攤開),一長一短
+		var down := Vector2(p.hip - shoulder)
+		down = down.normalized() if down.length() > 0.5 else Vector2.DOWN
+		var back := Vector2(-down.y, down.x)
+		var cloth: Color = _style.headband
+		var knot: Vector2i = p.head + Vector2i((back * 5.0 - down * 3.0).round())
+		_draw_line(knot, knot + Vector2i((back * 2.0 + down * 8.0).round()), cloth, 1)
+		_draw_line(knot + Vector2i((back * 1.0).round()), knot + Vector2i((back * 6.0 + down * 3.0).round()), cloth, 1)
 	_draw_head(p.head)
 	if _style.get("twin_tails", false):
 		# 雙馬尾:從頭頂後側一路垂到腰,方向跟著軀幹(倒地時跟著攤開);髮根在頭頂鼓起一小團。
@@ -1390,6 +1417,16 @@ func _draw_figure(p: Dictionary) -> void:
 	_draw_limb(p.hip + Vector2i(1, 0), p.get("knee_f"), p.foot_f, pants, 3)
 	_fill(p.foot_f + Vector2i(-1, -1), Vector2i(4, 2), _foot_color())
 	_plot(p.foot_f + Vector2i(1, -1), _foot_color().lightened(0.3))  # 鞋尖的反光
+	if _style.get("sandals", false):
+		# 露趾的涼鞋:鞋尖露出腳趾,腳踝纏著一圈繃帶
+		_fill(p.foot_f + Vector2i(2, -1), Vector2i(1, 2), _skin())
+		_plot(p.foot_f + Vector2i(1, -1), _foot_color())
+	if _style.get("holster", false):
+		# 大腿上的繃帶與忍具包
+		var thigh_to: Vector2i = p.get("knee_f", p.foot_f)
+		var thigh := Vector2i(Vector2(p.hip + Vector2i(1, 0)).lerp(Vector2(thigh_to), 0.55 if p.has("knee_f") else 0.3).round())
+		_fill(thigh + Vector2i(-1, -1), Vector2i(3, 2), Color(0.93, 0.92, 0.88))
+		_fill(thigh + Vector2i(-1, 1), Vector2i(2, 2), Color(0.16, 0.16, 0.2))
 	if _style.has("boots"):
 		_draw_boot(p.hip, p.get("knee_f"), p.foot_f, _style.boots)
 	if _style.has("robe"):
@@ -1399,6 +1436,8 @@ func _draw_figure(p: Dictionary) -> void:
 	_draw_limb(shoulder, p.get("elbow_f"), p.hand_f, sleeve, 3)
 	# 近側手臂下緣的陰影
 	_draw_limb(shoulder + Vector2i(0, 1), _below(p.get("elbow_f")), p.hand_f + Vector2i(0, 1), sleeve.darkened(0.22), 1)
+	if _style.has("jacket_top"):
+		_draw_upper_arm(shoulder, p.get("elbow_f"), p.hand_f, _style.jacket_top)
 	if _style.has("trim"):
 		# 袖口的金邊
 		var arm_from: Vector2i = p.get("elbow_f", shoulder)
@@ -1694,6 +1733,12 @@ func _draw_head(center: Vector2i) -> void:
 				Vector2i(-3, -6), Vector2i(-1, -7), Vector2i(0, -6), Vector2i(2, -6), Vector2i(3, -7), Vector2i(-5, -5), Vector2i(-6, -6),
 				Vector2i(-6, -3), Vector2i(-6, -1), Vector2i(4, 0), Vector2i(5, -2)]:
 			_plot(center + strand, hair)
+
+
+## 兩色外套的上臂:從肩膀到手肘(沒有手肘的姿勢就到手臂的一半)換成另一個顏色。
+func _draw_upper_arm(shoulder: Vector2i, elbow: Variant, hand: Vector2i, color: Color) -> void:
+	var to := Vector2(elbow as Vector2i) if elbow != null else Vector2(shoulder).lerp(Vector2(hand), 0.5)
+	_draw_line(shoulder, Vector2i(Vector2(shoulder).lerp(to, 0.45).round()), color, 3)
 
 
 func _draw_limb(from: Vector2i, joint: Variant, to: Vector2i, color: Color, thickness: int) -> void:

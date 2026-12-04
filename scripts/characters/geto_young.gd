@@ -786,3 +786,31 @@ func ai_energy_reserve() -> int:
 
 func _update_status() -> void:
 	_status_label.text = "魟魚 %d" % ceili(_ray_time) if _riding else ""
+
+# ---------- 開場演出 ----------
+
+## 開場:掌心浮著一顆咒靈玉,一口吞下去。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(time: float) -> void:
+	var hand := _intro_point(34.0, 84.0)
+	var mouth := _intro_point(10.0, 100.0)
+	if _intro_at(0.15):
+		scripted_pose("cast")
+		_intro_keep(_sheet_prop(FX_DIR, "orb", Vector2(20, 20), CURSE_COLOR))
+	var orb := _intro_node(0)
+	if orb != null:
+		var swallow := smoothstep(0.9, 1.2, time)
+		orb.global_position = hand.lerp(mouth, swallow) + Vector2(0.0, sin(time * 6.0) * 3.0 * (1.0 - swallow))
+		orb.scale = Vector2.ONE * (1.0 - 0.7 * swallow)
+	if _intro_at(0.5):
+		_intro_line("咒靈操術", CURSE_COLOR)
+	if _intro_at(1.2):
+		_intro_drop(0)
+		scripted_pose("burst")
+		_power_burst(CURSE_COLOR)
+		Sfx.play("powerup")
+	if _intro_at(1.6):
+		scripted_pose("idle")

@@ -1479,3 +1479,39 @@ func _update_visual() -> void:
 		_sprite.frame = mini(_pose_frame, _sprite.sprite_frames.get_frame_count(_sprite.animation) - 1)
 	if _exhausted and _has_sprite and state != State.KO:
 		_sprite.modulate = _sprite.modulate * Color(0.68, 0.7, 0.86)
+
+# ---------- 開場演出 ----------
+
+## 開場:結印叫出兩個影分身,三個人一起舉拳,分身再「砰」一聲消失。
+func intro_length() -> float:
+	return 1.9
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.1):
+		scripted_pose("seal")
+		_intro_line("影分身之術!", CLONE_COLOR)
+	if _intro_at(0.4):
+		for side: int in [-1, 1]:
+			var at := global_position + Vector2(side * 84.0, 0.0)
+			_poof(at, side < 0)
+			var clone := _copy_of_self("idle", 0)
+			if clone != null:
+				clone.position = at
+				clone.flip_h = facing < 0
+				_intro_keep(clone)
+	if _intro_at(0.95):
+		scripted_pose("raise")
+		var frames := _sprite.sprite_frames
+		for index in _intro_props.size():
+			var clone := _intro_props[index] as Sprite2D
+			if is_instance_valid(clone) and frames.has_animation("raise"):
+				clone.texture = frames.get_frame_texture("raise", frames.get_frame_count("raise") - 1)
+		_intro_line("我一定會成為火影!", CLONE_COLOR)
+	if _intro_at(1.55):
+		for index in _intro_props.size():
+			var clone := _intro_props[index] as Sprite2D
+			if is_instance_valid(clone):
+				_poof(clone.position, index == 0)
+			_intro_drop(index)
+		scripted_pose("idle")
