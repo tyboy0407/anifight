@@ -509,7 +509,7 @@ func _tick_attack(delta: float) -> void:
 
 
 ## 第四下:舉刀之後整個人衝出去,斬過對手、停在對方身後。沒斬到人就衝到底。
-## 縱深:只斬自己這條線(舉刀時基底的 _lane_assist 會稍微往對手靠);衝出去之後不換線,
+## 縱深:只斬自己這條線;衝出去之後不換線,
 ## 對手往裡或往外走開就會從旁邊衝過去。
 func _tick_rush(delta: float) -> void:
 	var time := _state_time - RUSH_WINDUP

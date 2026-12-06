@@ -514,7 +514,7 @@ func _clear_kunai() -> void:
 
 
 ## 第六段開始:決定要衝到哪裡。對手在前方不遠、又在同一條線上就衝到他身後,否則往前衝一段固定的距離。
-## 衝刺只走自己那條線(普通攻擊共用的縱深微調 _lane_assist 照常):對手往裡、往外走開就砍不到。
+## 衝刺只走自己那條線:對手往裡、往外走開就砍不到。
 func _begin_iai() -> void:
 	_iai_started = false
 	_iai_dashed = false

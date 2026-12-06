@@ -453,7 +453,7 @@ func _finisher_strike() -> void:
 	var foe := opponent
 	var caught := false
 	var at := global_position + Vector2(facing * 150.0, -190.0)
-	# 分身是出現在對手頭上,但只追得到和本體同一條縱深上的人(連段途中本體會自己往對手那邊靠,見 _lane_assist)
+	# 分身是出現在對手頭上,但只追得到和本體同一條縱深上的人(普通攻擊不會自動對齊,要自己站到對手那條線上)
 	if foe != null and not foe.is_invulnerable() and lane_hits(foe):
 		var ahead := (foe.global_position.x - global_position.x) * facing
 		var airborne := foe.state == State.LAUNCHED or not foe.on_ground()

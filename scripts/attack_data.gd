@@ -18,7 +18,7 @@ extends Resource
 @export var tumbles: bool = false
 ## 以前的「破防」(防禦也擋不住)。防禦已經拿掉,這個欄位現在沒有作用,留著只是讓舊的招式設定不必改。
 @export var unblockable: bool = false
-## 不受連段上限限制:打到第十下以後也不會強制把對手擊飛(一口氣連打很多下的大招用)
+## 不受連段上限限制:打到上限(25 下)以後也不會強制把對手擊飛(一口氣連打很多下的大招用)
 @export var ignores_combo_limit: bool = false
 ## 出招時自身往前踏的速度
 @export var lunge: float = 120.0

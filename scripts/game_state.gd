@@ -349,7 +349,7 @@ const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "ju
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 16
+const NET_VERSION := 17
 # 方向鍵是上下左右走動(場地有縱深);每一招有自己的按鍵,沒有「方向 + 按鍵」的組合。
 # 防禦、衝刺、幽步已經拿掉:NET_ACTIONS 裡的 dash、teleport 留著位置但沒有按鍵會按它。
 const P1_KEYS := {

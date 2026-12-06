@@ -34,7 +34,7 @@ const BURST_RADIUS := 170.0
 # 連段保護:每多一段傷害少 10%,最低 30%;到達上限的那一擊強制擊飛倒地。
 const COMBO_DAMAGE_STEP := 0.1
 const COMBO_DAMAGE_FLOOR := 0.3
-const COMBO_HIT_LIMIT := 10
+const COMBO_HIT_LIMIT := 25
 # 浮空中被普通招式打到時:往上彈的速度,以及水平擊退的縮小比例。
 const AIR_HIT_POP := -300.0
 const AIR_HIT_PUSH_SCALE := 0.3
@@ -85,8 +85,6 @@ const LANE_BOTTOM := 600.0    # 最外面(最靠近鏡頭)的地面
 const LANE_MID := 535.0       # 開場站的位置
 const LANE_SPEED := 210.0     # 往裡、往外走的速度(移動速度是 MOVE_SPEED 的角色)
 const LANE_REACH := 30.0      # 縱深差在這之內,招式才打得到
-const LANE_ASSIST := 90.0     # 普通攻擊出手時,往對手的縱深靠過去的速度
-const LANE_ASSIST_RANGE := Vector2(230, 56)  # 對手在這個距離、這個縱深差以內才會靠過去
 const JUMP_VELOCITY := -720.0
 const GRAVITY := 2000.0
 const DOWN_TIME := 0.7
@@ -578,7 +576,6 @@ func _tick_attack(delta: float) -> void:
 			return
 	else:
 		_apply_friction(delta)
-		_lane_assist(delta)
 		# 普通招式命中後,可以取消接招式或大招。
 		if _combo_step < _ground_moves.size() and not _hit_targets.is_empty() and _try_energy_actions():
 			return
@@ -2014,14 +2011,6 @@ func join_lane(other: Fighter) -> void:
 ## 只換腳下的地面,人在畫面上的位置不動(被抓住、被別人擺到某個位置之後用:之後就照新的地面落下)。
 func adopt_ground(target_ground: float) -> void:
 	ground_y = clampf(target_ground, LANE_TOP, LANE_BOTTOM)
-
-
-## 普通攻擊出手時往對手的縱深靠一點:差一點點沒對齊的時候不會整套揮空。
-func _lane_assist(delta: float) -> void:
-	if opponent == null or _combo_step < 0 or _combo_step == SPECIAL_STEP:
-		return
-	if absf(opponent.global_position.x - global_position.x) <= LANE_ASSIST_RANGE.x and lane_gap(opponent) <= LANE_ASSIST_RANGE.y:
-		lane_toward(opponent.ground_y, LANE_ASSIST * delta)
 
 
 ## 每一格移動完之後:落到自己腳下的地面就站住。演出中的位置由演出的一方決定,不管。
