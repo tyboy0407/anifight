@@ -5,18 +5,22 @@ extends Fighter
 ##
 ## 全自動防禦魔法(血條下方的一排魔法陣):開場 3 個,每 12 秒自動補 1 個,最多 8 個,整場對戰延續
 ##   (每回合開始至少有 3 個)。被打中時自動用掉一個,把那一下完全擋掉:不扣血、不硬直、動作不中斷。
-##   自己防禦住的攻擊不會用到魔法陣。
+##
+## 場地有縱深:魔法都只往左右放,打的是自己站的那一條線(縱深差在 LANE_REACH 以內才打得到)。
 ##
 ##   普通攻擊(按兩下):在身前畫出小魔法陣,0.3 秒後射出 4 顆魔力彈;接著一道光束連續命中後把人擊飛。
+##     魔力彈沿著射出去那一刻的縱深直直飛,往裡或往外走開就躲得掉。
 ##   連續光束魔法(skill,1 到 5 格):短暫蓄力後射出一道光束;按住不放就一道接一道射,每一道 1 格氣,最多 5 道。
-##   魔力解放(上 + skill,不耗氣,冷卻 25 秒):恢復 5 格氣,進入魔力增幅:下一個招式(含大招)傷害 +30%。
-##   古代精靈魔法・元素轟炸(下 + special,6 格):飄上半空,凝聚火、水、雷、風並在天上展開巨大的魔法陣;
-##     3 秒後對地面轟炸 8 秒。轟炸擋不住,只能看地上的預告閃開。
+##   魔力解放(skill2,不耗氣,冷卻 25 秒):恢復 5 格氣,進入魔力增幅:下一個招式(含大招)傷害 +30%。
+##   古代精靈魔法・元素轟炸(super,6 格):飄上半空,凝聚火、水、雷、風並在天上展開巨大的魔法陣;
+##     3 秒後對地面轟炸 8 秒。每一發都是地上的一圈(有左右的寬度,也有縱深的範圍),瞄準的是對手當下站的地方:
+##     看地上的預告,往左右或往裡往外走開就躲得掉;整個場地的縱深都落得到。
 ##     凝聚的 3 秒可以被打斷(魔法陣擋不下的那一下),轟炸開始後到結束她都在半空中、無敵、不能做別的事。
 ##
-## 飛行魔法(跳起來之後在空中再按一次跳躍):和夏油傑騎魟魚一樣在空中自由移動,跳 = 往上、防禦 = 往下、左右 = 左右。
-##   飛行中每 3 秒耗 1 格氣,氣用完、按衝刺、落到地面就解除;被擊飛、定身也會掉下來。
-##   飛行中可以邊飛邊出招:普通攻擊與連續光束魔法都改成瞄準對手當下的位置;魔力解放照常可用;大招、通用大招、幽步不能用。
+## 飛行魔法(跳起來之後在空中再按一次跳躍):自己升到固定的高度飄著;左右 = 左右飛,上下 = 和在地上一樣走縱深。
+##   飛行中每 3 秒耗 1 格氣,氣用完、再按一次跳躍就解除;被擊飛、定身也會掉下來。
+##   飛行中可以邊飛邊出招:普通攻擊與連續光束魔法都改成瞄準對手當下的高低位置(縱深還是要自己對齊);
+##   魔力解放照常可用;大招、通用大招不能用。
 
 const FX_DIR := "res://assets/frieren_fx"
 const MANA_COLOR := Color(0.72, 0.86, 1.0)
@@ -67,9 +71,8 @@ const AMP_SCALE := 1.3
 const FLY_DRAIN := 100.0 / 3.0          # 每秒耗多少氣(每 3 秒 1 格)
 const FLY_MIN := 34                     # 氣至少要有這麼多才飛得起來(大約撐 1 秒)
 const FLY_SPEED := 380.0                # 左右飛的速度(和夏油傑的魟魚一樣)
-const FLY_CLIMB := 340.0                # 上下飛的速度
-const FLY_CEILING := 280.0              # 最高飛到離地多高
-const FLY_RISE := 0.25                  # 剛飛起來會自己往上升這麼久
+const FLY_CLIMB := 340.0                # 升到(或降到)飛行高度的速度
+const FLY_HEIGHT := 150.0               # 飛行的高度(離地):地面的普通招式打不到,跳起來打得到
 # 超必殺:古代精靈魔法・元素轟炸
 const BOMB_COST := 600
 const BOMB_CHARGE := 3.0
@@ -83,22 +86,24 @@ const STRIKE_GAP := 0.25                # 每隔多久落下一發
 const STRIKE_DAMAGE := 95
 const STRIKE_FALL := 0.12               # 圖從出現到打到地面要多久(見 element-strike.js)
 const STRIKE_REACH := 300.0             # 從地面往上多高都算打到(跳起來躲不掉)
-const STRIKE_SPREAD := 400.0            # 亂落的那幾發離對手最遠多遠
+const STRIKE_SPREAD := 400.0            # 亂落的那幾發離對手最遠多遠(左右)
+const STRIKE_LANE_SPREAD := 60.0        # 亂落的那幾發在縱深上離對手最遠多遠
 const STRIKE_MERCY := 0.7               # 打中一發之後,這麼久之內其他幾發打不到他(被轟到半空的人不會一路被追打到落地)
-## 四種元素:火的範圍最大、落雷最窄但預告最短。順序就是輪流落下的順序。
+const MARK_ART := Vector2(160.0, 36.0)  # 預告的圖上那一圈有多大(畫面像素):照每一發的範圍拉寬、拉高
 const AI_POINT_BLANK := 170.0           # 電腦:對手比這個距離還近就算貼身
 const AI_REST := 1.0                    # 電腦:打完一套普攻之後歇多久
 const AI_FLY_ENERGY := 500              # 電腦:氣有這麼多才考慮飛
 const AI_FLY_LAND := 150                # 電腦:氣剩這麼少就降落
 const AI_FLY_NEAR := 260.0              # 電腦:對手逼到這麼近就飛起來
-const AI_FLY_HEIGHT := 170.0            # 電腦:飛在離地多高
 const AI_FLY_REST := 14.0               # 電腦:降落之後隔多久才會再飛
-const AI_REACHABLE := 180.0             # 給對手的電腦:飛得比這個低,跳起來就打得到
+const AI_FLY_TIME := 6.0                # 電腦:一次最多飛這麼久(沒有防禦之後,一直飄在天上瞄準著打的電腦太難對付)
+## 四種元素:火的範圍最大、落雷最窄但預告最短。順序就是輪流落下的順序。
+## width 是左右的寬度;depth 是縱深上打得到多遠(離這一發落下的那條線):地上的預告就畫成這麼大的一圈。
 const ELEMENTS: Array[Dictionary] = [
-	{"id": "fire", "color": Color(1.0, 0.56, 0.24), "warn": 0.62, "width": 190.0, "sound": "fireball"},
-	{"id": "water", "color": Color(0.36, 0.72, 1.0), "warn": 0.55, "width": 140.0, "sound": "teleport"},
-	{"id": "thunder", "color": Color(1.0, 0.9, 0.35), "warn": 0.42, "width": 110.0, "sound": "thunder"},
-	{"id": "wind", "color": Color(0.5, 0.95, 0.66), "warn": 0.55, "width": 160.0, "sound": "swing"},
+	{"id": "fire", "color": Color(1.0, 0.56, 0.24), "warn": 0.62, "width": 190.0, "depth": 52.0, "sound": "fireball"},
+	{"id": "water", "color": Color(0.36, 0.72, 1.0), "warn": 0.55, "width": 140.0, "depth": 42.0, "sound": "teleport"},
+	{"id": "thunder", "color": Color(1.0, 0.9, 0.35), "warn": 0.42, "width": 110.0, "depth": 34.0, "sound": "thunder"},
+	{"id": "wind", "color": Color(0.5, 0.95, 0.66), "warn": 0.55, "width": 160.0, "depth": 46.0, "sound": "swing"},
 ]
 
 enum Bomb { NONE, CHARGE, RAIN }
@@ -109,12 +114,14 @@ class Bolt:
 	var node: Node2D
 	var velocity := Vector2.ZERO
 	var left := 0.0          # 還能飛多遠
+	var ground := 0.0        # 它飛在哪一條縱深上(射出去那一刻她腳下的地面)
 	var move: AttackData
 
 
 ## 元素轟炸的一發:先在地上預告,時間到了才落下。
 class Strike:
 	var x := 0.0
+	var ground := 0.0        # 落在哪一條縱深上(地面的 y)
 	var time := 0.0          # 還有多久打到地面
 	var element := 0
 	var mark: Node2D
@@ -154,6 +161,8 @@ var _bomb_from := Vector2.ZERO   # 開始飄起來的位置(腳底)
 var _strike_clock := 0.0
 var _strike_index := 0
 var _strike_mercy := 0.0
+var _foe_ground := 0.0           # 轟炸中:對手上一格站在哪一條縱深
+var _foe_lane_speed := 0.0       # 轟炸中:對手正在往裡(負)或往外(正)走多快(走縱深不會反映在 velocity 上,要自己量)
 var _strikes: Array[Strike] = []
 var _strike_hit: AttackData
 var _strike_hit_amp: AttackData
@@ -163,12 +172,11 @@ var _motes: Array[ColorRect] = []
 var _story_flight := true        # 故事模式:這一場會不會用飛行魔法(見 apply_story)
 var _flying := false
 var _fly_drain := 0.0            # 還沒扣掉的零頭(氣量是整數)
-var _fly_rise := 0.0
+var _fly_time := 0.0             # 這一次飛了多久(電腦操作用:飛夠久就降落)
 var _fly_node: Node2D            # 腳下的魔法陣
 var _ray_dir := Vector2.RIGHT    # 普攻的光束這一次往哪裡射
 var _beam_fx: Array[Node2D] = [] # 還亮著的光束(飛行中要跟著人走)
 
-var _floor_y := 0.0
 var _ai_rest := 0.0              # 電腦操作:打完一套普攻之後歇一下再出手
 var _ai_fly_rest := 0.0          # 電腦操作:降落之後隔一陣子才再飛
 var _status_label: Label
@@ -177,7 +185,6 @@ var _status_label: Label
 func _ready() -> void:
 	super()
 	_preload_sheet(FX_DIR)
-	_floor_y = global_position.y
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -201,8 +208,9 @@ func _build_moves() -> void:
 	_bolt_move = AttackData.make(VOLLEY_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(70, 0), 0.32, false, 0.0)
 	_ray_hit = AttackData.make(RAY_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(40, 0), 0.3, false, 0.0)
 	_ray_final_hit = AttackData.make(RAY_FINAL, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(380, -400), 0.0, true, 0.0)
-	# 硬直比兩道光束的間隔短一點:挨了一道的人來得及擋下一道(不是打中第一道就整串吃到底)
-	_beam_hit = AttackData.make(BEAM_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(120, 0), BEAM_GAP - 0.06, false, 0.0)
+	# 硬直比兩道光束的間隔短:挨了一道的人來得及往裡或往外走出這條線、躲下一道(不是打中第一道就整串吃到底)。
+	# 以前留的是「來得及擋」的 0.06 秒;用走的要走出 LANE_REACH(加上命中的定格),所以留 0.22 秒
+	_beam_hit = AttackData.make(BEAM_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(120, 0), BEAM_GAP - 0.22, false, 0.0)
 	_beam_hit.builds_energy = false
 	_beam_last_hit = AttackData.make(BEAM_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(620, -460), 0.0, true, 0.0)
 	_beam_last_hit.builds_energy = false
@@ -210,7 +218,6 @@ func _build_moves() -> void:
 	_beam_last_hit_amp = _boosted(_beam_last_hit)
 	_strike_hit = AttackData.make(STRIKE_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(220, -540), 0.0, true, 0.0)
 	_strike_hit.builds_energy = false
-	_strike_hit.unblockable = true
 	_strike_hit_amp = _boosted(_strike_hit)
 
 
@@ -234,7 +241,6 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_release_cooldown = 0.0
 	_amp = false
 	_wards = maxi(_wards, WARD_START)  # 每回合開始至少有開場的數量
-	_floor_y = spawn_position.y
 	super(spawn_position, spawn_facing)
 	_ward_shown = -1
 	_emit_wards()
@@ -262,8 +268,6 @@ func _physics_process(delta: float) -> void:
 	if _flying and state in [State.HITSTUN, State.BURST] and _hitstop <= 0.0:
 		velocity.y = -GRAVITY * delta
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
 	if input_enabled:
 		_release_cooldown = maxf(_release_cooldown - delta, 0.0)
 	_ai_rest = AI_REST if state == State.ATTACK else maxf(_ai_rest - delta, 0.0)
@@ -317,15 +321,14 @@ func _emit_wards() -> void:
 	meter_changed.emit(ratio, _wards >= WARD_MAX)
 
 
-## 這一下由防禦魔法擋掉了沒。自己防禦得住的攻擊不用魔法陣;本來就打不到她的時候也不用。
-func _ward_blocks(attacker: Fighter, guardable: bool) -> bool:
+## 這一下由防禦魔法擋掉了沒。本來就打不到她的時候(無敵中)不用魔法陣。
+## (縱深差太多、根本沒打中的攻擊不會走到這裡:打不打得到是出手的那一方先判斷的。)
+func _ward_blocks(attacker: Fighter) -> bool:
 	if puppet_of != null or _wards <= 0 or is_invulnerable():
 		return false
 	var side := int(signf(attacker.global_position.x - global_position.x)) if attacker != null else -facing
 	if side == 0:
 		side = -attacker.facing
-	if guardable and state == State.GUARD and facing == side:
-		return false
 	_wards -= 1
 	_emit_wards()
 	Sfx.play("guard")
@@ -341,7 +344,7 @@ func _ward_blocks(attacker: Fighter, guardable: bool) -> bool:
 
 
 func take_hit(move: AttackData, attacker: Fighter) -> void:
-	if _ward_blocks(attacker, not move.unblockable):
+	if _ward_blocks(attacker):
 		return
 	var was_flying := _flying and state != State.LAUNCHED
 	super(move, attacker)
@@ -357,7 +360,7 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 func stun(duration: float, damage: int = 0, stun_damage_scale: float = 1.0) -> void:
 	if _bomb == Bomb.RAIN:
 		return
-	if state not in [State.KO, State.TELEPORT, State.BURST, State.SCRIPTED] and _ward_blocks(opponent, false):
+	if state not in [State.KO, State.BURST, State.SCRIPTED] and _ward_blocks(opponent):
 		return
 	super(duration, damage, stun_damage_scale)
 
@@ -385,19 +388,10 @@ func is_immovable() -> bool:
 # ---------- 招式的出手條件 ----------
 
 func _try_character_actions() -> bool:
-	if _super_pressed() and energy < super_cost():
-		# 放不出來:把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
-		_buffer.erase("super")
-		return false
-	if _skill2_pressed():
-		if _release_cooldown <= 0.0 or puppet_of != null:
-			_start_release()
-			return true
-		# 冷卻中:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-		_buffer.erase("skill")
-		_buffer.erase("skill2")
-		return false
+	# 魔力解放冷卻中按了沒有反應(每一招都有自己的按鍵,不會被當成別的招式)
+	if _skill2_pressed() and (_release_cooldown <= 0.0 or puppet_of != null):
+		_start_release()
+		return true
 	if _skill1_pressed():
 		if not _beaming and _spend_energy(BEAM_COST):
 			_start_beams()
@@ -410,12 +404,8 @@ func super_cost() -> int:
 	return BOMB_COST if _bomb == Bomb.NONE and not _flying else max_energy + 1
 
 
-## 飛行中不能用通用大招與幽步(衝刺鍵是解除飛行)。
+## 飛行中不能用通用大招。
 func _special_pressed() -> bool:
-	return not _flying and super()
-
-
-func _teleport_pressed() -> bool:
 	return not _flying and super()
 
 
@@ -449,10 +439,16 @@ func _cast_base() -> Vector2:
 	return global_position + Vector2(0, CAST_POINT.y)
 
 
-## 現在往哪個方向放魔法:平常是正前方;飛行中瞄準對手當下的位置。
+## 對手的胸口換算到自己這一條縱深上的位置:左右和離地的高度照他的,縱深當成和自己一樣。
+## 瞄準只管左右和高低;魔法還是只打自己這一條線,縱深要自己(用上下)對齊。
+func _foe_chest() -> Vector2:
+	return Vector2(opponent.global_position.x, ground_y - opponent.height()) + CHEST
+
+
+## 現在往哪個方向放魔法:平常是正前方;飛行中瞄準對手當下的位置(左右與高低)。
 func _aim() -> Vector2:
 	if _flying and opponent != null:
-		var to := opponent.global_position + CHEST - _cast_base()
+		var to := _foe_chest() - _cast_base()
 		if to.length() > 1.0:
 			return to.normalized()
 	return Vector2(facing, 0)
@@ -514,7 +510,7 @@ func _free_circle() -> void:
 func _flash_beam(animation: String, length: float, hold: float, dir: Vector2) -> void:
 	var from := _cast_base() + dir * CAST_POINT.x
 	if dir.y > 0.01:
-		var to_floor := maxf((_floor_y + 6.0 - from.y) / dir.y, 20.0)
+		var to_floor := maxf((ground_y + 6.0 - from.y) / dir.y, 20.0)
 		if to_floor < length:
 			length = to_floor
 			_spawn_effect("spark", from + dir * length, _bright(MANA_COLOR, 1.3), 1.2)
@@ -530,7 +526,8 @@ func _flash_beam(animation: String, length: float, hold: float, dir: Vector2) ->
 	tween.tween_callback(beam.queue_free)
 
 
-## 光束的判定:從身前往 dir 一路到 length 那麼遠的一長條。
+## 光束的判定:從身前往 dir 一路到 length 那麼遠的一長條。光束是從她手上射出去的,
+## 所以打的是她當下站的那一條縱深(_rect_hits_opponent 預設的),對手的縱深差太多就打不到。
 func _beam_reaches(length: float, height: float, dir: Vector2) -> bool:
 	var from := VOLLEY_FROM
 	var far := CAST_POINT.x + length
@@ -599,6 +596,7 @@ func _spawn_bolt(from: Vector2, heading: Vector2, move: AttackData) -> void:
 	_point_node(bolt.node, heading)  # 圖是朝右的
 	bolt.velocity = heading * VOLLEY_SPEED
 	bolt.left = VOLLEY_REACH
+	bolt.ground = ground_y  # 之後就留在這一條縱深上飛,她走開了也不會跟著跑
 	bolt.move = move
 	_bolts.append(bolt)
 
@@ -618,12 +616,12 @@ func _tick_bolts(delta: float) -> void:
 		var at := bolt.node.global_position
 		# 魔力彈從身前飛到魔法陣才看得見(貼身的對手在這之前就會被打到)
 		bolt.node.visible = absf(at.x - global_position.x) >= CAST_POINT.x - 12.0 or bolt.left < VOLLEY_REACH - 80.0
-		if bolt.velocity.y > 0.0 and at.y > _floor_y + 6.0:
-			# 從空中往下射的:打到地面就散掉
+		if bolt.velocity.y > 0.0 and at.y > bolt.ground + 6.0:
+			# 從空中往下射的:打到(它那一條縱深的)地面就散掉
 			_spawn_effect("spark", at, _bright(MANA_COLOR, 1.3), 0.6)
 			_remove_bolt(bolt, false)
 			continue
-		if _rect_hits_opponent(at, BOLT_SIZE):
+		if _rect_hits_opponent(at, BOLT_SIZE, bolt.ground):
 			if _land(bolt.move):
 				_mark_hit()
 			_spawn_effect("spark", at, _bright(MANA_COLOR, 1.3), 0.8)
@@ -729,9 +727,9 @@ func apply_story(setup: Dictionary) -> void:
 func _start_flight() -> void:
 	_flying = true
 	_fly_drain = 0.0
-	_fly_rise = FLY_RISE
+	_fly_time = 0.0
 	velocity = Vector2.ZERO
-	_buffer.clear()
+	_buffer.clear()  # 起飛的這一下跳躍用掉了:不會馬上又被當成「再按一次解除」
 	_callout("飛行魔法", MANA_COLOR, "teleport")
 	_free_fly_node()
 	# 腳下一圈平放的魔法陣
@@ -764,25 +762,26 @@ func _free_fly_node() -> void:
 	_fly_node = null
 
 
-## 飛行中:持續耗氣;氣用完、落到地面、被擊飛或定身就解除。出招、施法中按衝刺也能解除。
+## 飛行中:持續耗氣;氣用完、落到地面、被擊飛或定身就解除。出招、施法中再按一次跳躍也能解除
+## (沒有在出招的時候由 _tick_fly 處理)。
 func _tick_flight(delta: float) -> void:
 	_ai_fly_rest = maxf(_ai_fly_rest - delta, 0.0)
 	if not _flying:
 		return
 	if _hitstop > 0.0:
 		return
-	_fly_rise = maxf(_fly_rise - delta, 0.0)
+	_fly_time += delta
 	if input_enabled:
 		_fly_drain += FLY_DRAIN * delta
 		var whole := int(_fly_drain)
 		if whole > 0:
 			_fly_drain -= whole
 			_set_energy(energy - whole)
-	var cancelled := state in [State.ATTACK, State.CAST] and _pressed("dash")
+	var cancelled := state in [State.ATTACK, State.CAST] and _pressed("jump")
 	if cancelled:
-		_buffer.erase("dash")
-	if cancelled or energy <= 0 or (is_on_floor() and velocity.y >= 0.0) or _bomb != Bomb.NONE \
-			or state in [State.LAUNCHED, State.DOWN, State.KO, State.STUNNED, State.SCRIPTED, State.GETUP, State.DASH, State.TELEPORT]:
+		_buffer.erase("jump")
+	if cancelled or energy <= 0 or (on_ground() and velocity.y >= 0.0) or _bomb != Bomb.NONE \
+			or state in [State.LAUNCHED, State.DOWN, State.KO, State.STUNNED, State.SCRIPTED, State.GETUP]:
 		_end_flight()
 		return
 	if is_instance_valid(_fly_node):
@@ -800,28 +799,28 @@ func _tick_ground() -> void:
 func _tick_air() -> void:
 	if _flying:
 		_tick_fly()
-	elif _pressed("jump") and not is_on_floor() and _can_fly():
+	elif _pressed("jump") and not on_ground() and _can_fly():
 		_start_flight()
 	else:
 		super()
 
 
-## 飛行中的移動:跳 = 往上、防禦 = 往下、左右 = 左右,不按就停在半空。
-func _fly_velocity() -> Vector2:
-	var climb := float(_held("down")) - float(_held("jump") or _held("up"))
-	if _fly_rise > 0.0 and climb == 0.0:
-		climb = -1.0
-	if climb < 0.0 and global_position.y <= _floor_y - FLY_CEILING:
-		climb = 0.0
-	return Vector2(_axis() * FLY_SPEED * _slow_factor(), climb * FLY_CLIMB)
+## 飛行中的移動:左右 = 左右飛;上下和在地上一樣是走縱深(往裡、往外),不是升降。
+## 高度是自動的:自己升(或降)到 FLY_HEIGHT 就停在那裡。
+func _fly_move() -> void:
+	var move := _move_input()
+	# 這一格剛好補到飛行高度為止(往上是負的),不會超過
+	var climb := clampf((height() - FLY_HEIGHT) / _tick_delta, -FLY_CLIMB, FLY_CLIMB)
+	velocity = Vector2(move.x * FLY_SPEED * _slow_factor(), climb)
+	lane_step(move.y * lane_speed() * _slow_factor() * _tick_delta)
 
 
-## 飛行中沒有在出招的時候:移動、出招(普通攻擊、招式一、招式二),按衝刺解除飛行。
+## 飛行中沒有在出招的時候:移動、出招(普通攻擊、招式一、招式二),再按一次跳躍解除飛行。
+## (起飛的那一下跳躍在 _start_flight 就從按鍵緩衝清掉了,所以要「再」按一次才會解除。)
 func _tick_fly() -> void:
 	_face_opponent()
-	velocity = _fly_velocity()
-	_buffer.erase("jump")
-	if _pressed("dash"):
+	_fly_move()
+	if _pressed("jump"):
 		_buffer.clear()
 		_end_flight()
 		_set_state(State.JUMP)
@@ -840,14 +839,14 @@ func _tick_attack(delta: float) -> void:
 	super(delta)
 	if _flying:
 		_face_opponent()
-		velocity = _fly_velocity()
+		_fly_move()
 
 
 func _tick_cast(delta: float) -> void:
 	super(delta)
 	if _flying:
 		_face_opponent()
-		velocity = _fly_velocity()
+		_fly_move()
 
 
 ## 飛行中沒有在出招的時候都是同一個飄在半空的姿勢。
@@ -897,7 +896,7 @@ func _start_super() -> void:
 	_bomb = Bomb.CHARGE
 	_bomb_time = 0.0
 	_bomb_amp = _take_amp()
-	_bomb_from = Vector2(global_position.x, _floor_y)
+	_bomb_from = Vector2(global_position.x, ground_y)  # 從自己腳下的地面飄起來,整段大招都留在這一條縱深上
 	_strikes.clear()
 	_strike_index = 0
 	_strike_mercy = 0.0
@@ -937,6 +936,8 @@ func _tick_bomb(delta: float) -> void:
 			_bomb = Bomb.RAIN
 			_bomb_time = 0.0
 			_strike_clock = 0.0
+			_foe_ground = opponent.ground_y if opponent != null else ground_y
+			_foe_lane_speed = 0.0
 			_free_motes()
 			_callout("元素轟炸", ELEMENTS[0].color, "kirin_charge")
 			screen_shake.emit(14.0)
@@ -945,6 +946,9 @@ func _tick_bomb(delta: float) -> void:
 	if opponent == null or opponent.state == State.KO:
 		_end_bomb(true)
 		return
+	# 對手在縱深上走多快(瞄準的那幾發要往他走的方向多抓一點;瞬間換線的不算)
+	_foe_lane_speed = clampf((opponent.ground_y - _foe_ground) / maxf(delta, 0.001), -LANE_SPEED * 1.5, LANE_SPEED * 1.5)
+	_foe_ground = opponent.ground_y
 	_strike_clock -= delta
 	while _strike_clock <= 0.0 and _bomb_time <= BOMB_TIME - 0.65:
 		_strike_clock += STRIKE_GAP
@@ -976,24 +980,34 @@ func _free_motes() -> void:
 
 
 ## 排下一發:一半瞄準對手(往他正在跑的方向多抓一點),一半落在他附近。元素照順序輪流。
+## 每一發落在哪一條縱深,在排的這一刻就定下來:瞄準的落在對手當下站的那一條線上
+## (他正在往裡或往外走的話,和左右一樣往那個方向多抓一點),亂落的在他附近的縱深隨機挑。
+## 之後他往左右、或往裡往外走出那一圈就躲得掉。
 func _add_strike() -> void:
 	var strike := Strike.new()
 	strike.element = _strike_index % ELEMENTS.size()
 	var element: Dictionary = ELEMENTS[strike.element]
 	strike.time = element.warn
 	var foe_x := opponent.global_position.x
+	strike.ground = opponent.ground_y
 	if _strike_index % 2 == 0:
-		strike.x = foe_x + opponent.velocity.x * element.warn * GameState.rng.randf_range(0.0, 1.0)
+		var lead: float = element.warn * GameState.rng.randf_range(0.0, 1.0)
+		strike.x = foe_x + opponent.velocity.x * lead
+		strike.ground += _foe_lane_speed * lead
 	else:
 		strike.x = foe_x + GameState.rng.randf_range(-STRIKE_SPREAD, STRIKE_SPREAD)
+		strike.ground += GameState.rng.randf_range(-STRIKE_LANE_SPREAD, STRIKE_LANE_SPREAD)
 	if arena_min_x > -INF and arena_max_x < INF:
 		strike.x = clampf(strike.x, arena_min_x, arena_max_x)
+	strike.ground = clampf(strike.ground, LANE_TOP, LANE_BOTTOM)
 	_strike_index += 1
-	strike.mark = _sheet_prop(FX_DIR, "mark", Vector2(element.width, 10), Color(element.color, 0.6))
-	strike.mark.z_index = 0
-	strike.mark.global_position = Vector2(strike.x, _bomb_from.y)
+	var depth: float = element.depth
+	strike.mark = _sheet_prop(FX_DIR, "mark", MARK_ART, Color(element.color, 0.6))
+	strike.mark.z_index = -2  # 畫在地上:在地面的圖和影子上面、所有人的腳下
+	strike.mark.global_position = Vector2(strike.x, strike.ground)
 	strike.mark.modulate = _bright(element.color, 1.3)
-	strike.mark.scale = Vector2(float(element.width) / 160.0, 1.0)  # 預告的圖寬大約 160(畫面像素)
+	# 地上的那一圈照實際打得到的範圍畫:左右是 width,上下(縱深)是 depth 的兩倍
+	strike.mark.scale = Vector2(float(element.width) / MARK_ART.x, depth * 2.0 / MARK_ART.y)
 	_strikes.append(strike)
 
 
@@ -1002,7 +1016,7 @@ func _tick_strikes(delta: float) -> void:
 	for strike: Strike in _strikes.duplicate():
 		strike.time -= delta
 		var element: Dictionary = ELEMENTS[strike.element]
-		var ground := Vector2(strike.x, _bomb_from.y)
+		var ground := Vector2(strike.x, strike.ground)
 		if not strike.falling and strike.time <= STRIKE_FALL:
 			strike.falling = true
 			var fall := _spawn_sheet_effect(FX_DIR, element.id, ground)
@@ -1015,7 +1029,9 @@ func _tick_strikes(delta: float) -> void:
 			strike.mark.queue_free()
 		Sfx.play(element.sound)
 		screen_shake.emit(6.0)
-		if _strike_mercy <= 0.0 and _rect_hits_opponent(ground + Vector2(0, -STRIKE_REACH / 2.0), Vector2(element.width, STRIKE_REACH)):
+		# 判定在這一發自己的縱深上:離那條線 depth 以內的人才會中
+		if _strike_mercy <= 0.0 and _rect_hits_opponent(ground + Vector2(0, -STRIKE_REACH / 2.0), Vector2(element.width, STRIKE_REACH),
+				strike.ground, element.depth):
 			if _land(_strike_hit_amp if _bomb_amp else _strike_hit):
 				_strike_mercy = STRIKE_MERCY
 
@@ -1043,14 +1059,18 @@ func _end_bomb(finished: bool) -> void:
 	_sky_node = null
 
 
-## 給電腦對手的提示:地上預告中的每一發(擋不住,只能走開),以及正要射過去的魔力彈、光束(一整條射線,要用擋的)。
+## 給電腦對手的提示:地上預告中的每一發(左右走開,或往裡往外走出那一圈),
+## 以及正要射過去的魔力彈、光束(一整條射線,左右躲不掉:要往裡或往外走出她那一條縱深)。
+## 每一項都帶 ground / reach:不在那條線上的人不用閃。
 func ai_hazards() -> Array[Dictionary]:
 	var hazards: Array[Dictionary] = []
 	for strike: Strike in _strikes:
-		hazards.append({"x": strike.x, "half_width": float(ELEMENTS[strike.element].width) / 2.0, "time": maxf(strike.time, 0.0),
-				"unblockable": true})
+		var element: Dictionary = ELEMENTS[strike.element]
+		hazards.append({"x": strike.x, "half_width": float(element.width) / 2.0, "time": maxf(strike.time, 0.0),
+				"ground": strike.ground, "reach": float(element.depth)})
 	var reach := 0.0
 	var time := 0.0
+	var lane := ground_y  # 光束、還沒射出去的魔力彈都打她現在站的這一條
 	if _beaming:
 		reach = BEAM_LENGTH
 		time = maxf(BEAM_CHARGE + BEAM_GAP * _beam_count - _beam_time, 0.0) + 0.1
@@ -1063,16 +1083,29 @@ func ai_hazards() -> Array[Dictionary]:
 	elif not _bolts.is_empty():
 		reach = VOLLEY_REACH
 		time = 0.2
+		lane = _bolts[0].ground  # 已經飛出去的:留在射出去那一刻的縱深上
 	if reach > 0.0 and _flying and opponent != null:
-		# 飛行中是瞄準著打的:對手站在哪裡,射線就到哪裡(只能用擋的)
-		if (opponent.global_position + CHEST - _cast_base()).length() <= CAST_POINT.x + reach:
-			hazards.append({"x": opponent.global_position.x, "half_width": 60.0, "time": time, "block": true, "aimed": true})
+		# 飛行中是瞄準著打的:對手(在她這一條線上)站在哪裡,射線就到哪裡;左右、跳都躲不掉,只能走出這條線
+		if (_foe_chest() - _cast_base()).length() <= CAST_POINT.x + reach:
+			hazards.append({"x": opponent.global_position.x, "half_width": 60.0, "time": time, "block": true, "aimed": true,
+					"ground": lane, "reach": LANE_REACH})
 	elif reach > 0.0:
-		# 貼在她身邊的人不算在內:這個距離與其防禦,不如趁她施法的空檔打她
+		# 貼在她身邊的人不算在內:這個距離與其閃開,不如趁她施法的空檔打她
 		var near := AI_POINT_BLANK
 		var far := CAST_POINT.x + reach
-		hazards.append({"x": global_position.x + facing * (near + far) / 2.0, "half_width": (far - near) / 2.0 - 30.0, "time": time, "block": true})
+		hazards.append({"x": global_position.x + facing * (near + far) / 2.0, "half_width": (far - near) / 2.0 - 30.0, "time": time,
+				"block": true, "ground": lane, "reach": LANE_REACH})
 	return hazards
+
+
+## 給電腦的提示:招式在縱深上打得到多遠。連續光束魔法只打自己這一條線(預設的 LANE_REACH);
+## 魔力解放不用打到人;元素轟炸瞄準對手站的地方落下,整個場地的縱深都落得到。
+func ai_skill2_lane() -> float:
+	return INF
+
+
+func ai_super_lane() -> float:
+	return INF
 
 
 # ---------- 電腦操作 ----------
@@ -1086,24 +1119,24 @@ func _ai_save_chance() -> float:
 	return 0.35
 
 
-## 普通攻擊是遠距離的:對手在魔力彈打得到的地方、差不多同一個高度就出手。
+## 普通攻擊是遠距離的:對手在魔力彈打得到的地方、差不多同一個高度、同一條縱深就出手。
 func ai_wants_attack() -> bool:
+	if opponent == null or opponent.is_invulnerable() or _ai_rest > 0.0 or not lane_hits(opponent):
+		return false
 	if _flying:
 		# 飛行中是瞄準著打的:對手在魔力彈飛得到的距離就出手
-		if opponent == null or opponent.is_invulnerable() or state != State.JUMP or _ai_rest > 0.0:
-			return false
-		return (opponent.global_position + CHEST - _cast_base()).length() <= VOLLEY_REACH - 40.0
-	if opponent == null or opponent.is_invulnerable() or state not in [State.IDLE, State.MOVE] or _ai_rest > 0.0:
+		return state == State.JUMP and (_foe_chest() - _cast_base()).length() <= VOLLEY_REACH - 40.0
+	if state not in [State.IDLE, State.MOVE]:
 		return false
 	var dx := absf(opponent.global_position.x - global_position.x)
-	return dx >= AI_POINT_BLANK - 40.0 and dx <= VOLLEY_REACH - 60.0 and opponent.global_position.y >= _floor_y - 70.0
+	return dx >= AI_POINT_BLANK - 40.0 and dx <= VOLLEY_REACH - 60.0 and opponent.height() <= 70.0
 
 
 ## 魔法陣還沒畫好、蓄力中、收招中:貼身的對手可以直接打她。
-## 飛行中:飛得不夠高、跳起來打得到的時候才算。
+## 飛行中:飛行的高度是固定的(FLY_HEIGHT),跳起來就打得到。
 func ai_open() -> bool:
 	if _flying:
-		return global_position.y >= _floor_y - AI_REACHABLE
+		return true
 	if state == State.ATTACK and (_move == _volley_move or _move == _ray_move):
 		return _state_time < VOLLEY_AT - 0.08 or _state_time > _move.startup
 	if state == State.CAST:
@@ -1117,7 +1150,7 @@ func ai_skill_range() -> float:
 		return 0.0
 	if _flying:
 		return BEAM_LENGTH - 240.0  # 瞄準著打,對手跳起來也打得到;斜著射比較短
-	return BEAM_LENGTH - 80.0 if opponent.global_position.y >= _floor_y - 60.0 else 0.0
+	return BEAM_LENGTH - 80.0 if opponent.height() <= 60.0 else 0.0
 
 
 ## 按住招式一多久:氣越多射越多道(魔力增幅中盡量多射),留一格氣應急。
@@ -1129,7 +1162,7 @@ func ai_skill_hold() -> float:
 
 ## 魔力解放:冷卻好了、氣還裝得下,而且對手一時打不到自己就放。
 func ai_followup_skill2() -> bool:
-	if _release_cooldown > 0.0 or energy > max_energy - RELEASE_GAIN + 100 or state not in [State.IDLE, State.MOVE, State.GUARD]:
+	if _release_cooldown > 0.0 or energy > max_energy - RELEASE_GAIN + 100 or state not in [State.IDLE, State.MOVE]:
 		return false
 	return _ai_opponent_cannot_interrupt(320.0)
 
@@ -1141,7 +1174,12 @@ func ai_skill2_ready() -> bool:
 ## 元素轟炸:決定存氣的回合氣夠就放;其他回合氣快滿了(9 格)才放,平常把氣拿去射光束。
 ## 還有兩個以上的魔法陣可以硬撐過凝聚的時間,不然要等對手打不到自己。
 func ai_wants_super() -> bool:
-	if energy < super_cost() or opponent == null:
+	return energy >= super_cost() and _ai_super_due()
+
+
+## 氣夠了、也到了該放元素轟炸的時候(不管現在放不放得出來:飛行中要先降落)。
+func _ai_super_due() -> bool:
+	if energy < BOMB_COST or opponent == null:
 		return false
 	return ai_saves_this_round or energy >= max_energy - 100
 
@@ -1161,17 +1199,14 @@ func ai_wants_fly() -> bool:
 	if opponent == null or opponent.is_invulnerable():
 		return false
 	if state == State.JUMP:
-		return not is_on_floor()
+		return not on_ground()
 	return state in [State.IDLE, State.MOVE] and absf(opponent.global_position.x - global_position.x) < AI_FLY_NEAR
 
 
-## 氣快用完、對手倒了,或該落地放大招了:解除飛行。
+## 氣快用完、飛得夠久了、對手倒了,或該落地放大招了:解除飛行(電腦會再按一次跳躍)。
+## (飛行中 super_cost 是放不出來的價錢,所以這裡不能問 ai_wants_super。)
 func ai_fly_done() -> bool:
-	return energy < AI_FLY_LAND or opponent == null or opponent.state == State.KO or ai_wants_super()
-
-
-func ai_fly_low() -> bool:
-	return global_position.y > _floor_y - AI_FLY_HEIGHT
+	return energy < AI_FLY_LAND or _fly_time >= AI_FLY_TIME or opponent == null or opponent.state == State.KO or _ai_super_due()
 
 
 # ---------- 顯示 ----------

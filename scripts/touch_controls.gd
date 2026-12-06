@@ -3,12 +3,9 @@ extends CanvasLayer
 ## 對戰畫面的觸控按鈕。按鈕直接按下 / 放開對應玩家的輸入動作,
 ## 所以角色與電腦對手的程式都不用知道現在是鍵盤還是觸控。
 ##
-## 左下:左、右兩個三角形方向鍵,下方是長方形的防禦鍵。
-## 右下:大圓的普攻,周圍是招式一、招式二、大招(超必殺)、跳、衝刺。
-## 衝刺鍵有三種作用:
-##   點一下     立刻衝刺(倒地時是快速起身)
-##   按住 1 秒  發動幽步
-##   受擊時     變成脫出
+## 左下:圓形的搖桿,上下左右(含斜向)走動。場地有縱深:往上推是往裡走,往下推是往外走。
+## 右下:大圓的普攻,周圍是招式一、招式二、大招(超必殺)、跳。
+##       挨打、可以脫出的時候,右下角會多出一顆「脫出」。倒地時按跳或普攻可以快一點起身。
 ## 上方:回選角。整場結束時在畫面中央顯示「再戰一場 / 回選角」。
 
 signal rematch_requested
@@ -19,12 +16,16 @@ const IDLE_ALPHA := 0.45
 const PRESSED_ALPHA := 0.95
 const FILL_COLOR := Color(0.9, 0.92, 1.0, 0.28)
 const BORDER_COLOR := Color(1, 1, 1, 0.8)
-const TELEPORT_HOLD := 1.0        # 衝刺鍵按住多久變成幽步
-const TELEPORT_RETRY := 0.12      # 幽步沒放出來(例如人在空中)時,按住期間多久再試一次
-const PULSE_TIME := 0.05          # 由程式代按的動作要按住多久
-const DASH_TEXT := "衝刺"
-const TELEPORT_TEXT := "幽步"
 const ESCAPE_TEXT := "脫出"
+# 搖桿:底座的中心離左下角多遠、底座與握把的大小
+const STICK_OFFSET := Vector2(150, 150)
+const STICK_RADIUS := 92.0        # 底座的半徑
+const STICK_KNOB := 38.0          # 握把的半徑
+const STICK_TRAVEL := 60.0        # 握把最多離中心多遠
+const STICK_CATCH := 190.0        # 手指落在離中心這麼近以內,就算按在搖桿上
+const STICK_DEAD := 20.0          # 推不到這麼遠不算有方向
+const STICK_AXIS := 0.38          # 方向的分量超過這個比例才算那一軸有推(大約 22 度以內只算單一方向)
+const STICK_ACTIONS: Array[String] = ["left", "right", "up", "down"]
 # 招式一變成強化版時,按鈕周圍淡淡的黑閃光芒
 const GLOW_ALPHA := 0.5            # 光芒的平均不透明度(淡淡的)
 const GLOW_PULSE := 0.18           # 明暗起伏的幅度
@@ -36,31 +37,27 @@ const COOLDOWN_GREY := Color(0.38, 0.38, 0.42)   # 冷卻中按鈕的顏色
 
 ## 按鈕配置。offset 是按鈕中心離「所在那一側的下方角落」的距離;size 是直徑或寬高。
 const LAYOUT := [
-	{"key": "left", "action": "left", "shape": "triangle_left", "side": "left", "offset": Vector2(86, 198), "size": Vector2(112, 140), "passby": true},
-	{"key": "right", "action": "right", "shape": "triangle_right", "side": "left", "offset": Vector2(204, 198), "size": Vector2(112, 140), "passby": true},
-	{"key": "down", "action": "down", "shape": "rect", "side": "left", "offset": Vector2(146, 62), "size": Vector2(180, 112), "text": "防禦", "passby": true},
 	{"key": "attack", "action": "attack", "shape": "circle", "side": "right", "offset": Vector2(181, 105), "size": Vector2(156, 156), "text": "普攻", "font": 34},
 	{"key": "skill", "action": "skill", "shape": "circle", "side": "right", "offset": Vector2(368, 82), "size": Vector2(88, 88), "text": "招式一", "font": 20},
 	{"key": "skill2", "action": "skill2", "shape": "circle", "side": "right", "offset": Vector2(319, 224), "size": Vector2(88, 88), "text": "招式二", "font": 20},
 	{"key": "super", "action": "super", "shape": "circle", "side": "right", "offset": Vector2(156, 286), "size": Vector2(88, 88), "text": "大招", "font": 20},
 	{"key": "jump", "action": "jump", "shape": "circle", "side": "right", "offset": Vector2(48, 186), "size": Vector2(92, 92), "text": "跳", "font": 24},
-	# 衝刺鍵沒有固定的動作,由 _on_dash_pressed 決定要送出什麼
-	{"key": "dash", "action": "", "shape": "circle", "side": "right", "offset": Vector2(49, 60), "size": Vector2(86, 86), "text": DASH_TEXT, "font": 22},
+	# 脫出:平常藏著,挨打、可以脫出的時候才出現
+	{"key": "escape", "action": "escape", "shape": "circle", "side": "right", "offset": Vector2(49, 60), "size": Vector2(86, 86), "text": ESCAPE_TEXT, "font": 22},
 ]
 
 ## 要操作的玩家編號
 var player_id: int = 1
-## 被操作的角色。用來判斷是否正在受擊、幽步是否已經放出。
+## 被操作的角色。用來判斷是否正在受擊、招式的冷卻。
 var fighter: Fighter
 
 var _buttons: Array[Dictionary] = []  # {key, node, side, offset}
-var _dash_button: TouchScreenButton
-var _dash_label: Label
-var _dash_held := false
-var _dash_time := 0.0
-var _teleport_timer := 0.0
-var _teleport_done := false
-var _pulses: Dictionary = {}  # 代按中的動作 -> 剩餘秒數
+var _escape_button: TouchScreenButton
+var _escape_label: Label
+var _stick: Node2D            # 搖桿的底座(位置就是中心)
+var _stick_knob: Node2D
+var _stick_finger := -1       # 按在搖桿上的是第幾根手指;-1 = 沒有
+var _stick_held: Dictionary = {}  # 搖桿現在按著的方向動作
 var _skill_button: TouchScreenButton
 var _skill_radius := 0.0
 var _skill2_button: TouchScreenButton
@@ -79,10 +76,9 @@ var _back_button: Button
 
 func _ready() -> void:
 	layer = 5
+	_build_stick()
 	for spec: Dictionary in LAYOUT:
 		_add_button(spec)
-	_dash_button.pressed.connect(_on_dash_pressed)
-	_dash_button.released.connect(_on_dash_released)
 	_build_skill_glow()
 	_build_menu()
 	# 故事模式裡還沒領悟的招式:不顯示按鈕
@@ -95,32 +91,90 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	_on_dash_released()
-	for action_name: String in _pulses.keys():
-		Input.action_release(action_name)
-	_pulses.clear()
+	_release_stick()
 
 
 func _process(delta: float) -> void:
-	for action_name: String in _pulses.keys():
-		_pulses[action_name] -= delta
-		if _pulses[action_name] <= 0.0:
-			Input.action_release(action_name)
-			_pulses.erase(action_name)
-
-	if _dash_held:
-		_dash_time += delta
-		if _is_teleporting():
-			_teleport_done = true  # 每次按住只發動一次幽步
-		elif _dash_time >= TELEPORT_HOLD and not _teleport_done:
-			# 按住滿一秒:發動幽步。當下放不出來(例如人在空中)就每隔一小段時間再試。
-			_teleport_timer -= delta
-			if _teleport_timer <= 0.0:
-				_teleport_timer = TELEPORT_RETRY
-				_pulse("teleport")
-	_update_dash_label()
+	_update_escape_button()
 	_update_skill_glow(delta)
 	_update_cooldowns()
+
+
+# ---------- 搖桿 ----------
+
+func _build_stick() -> void:
+	_stick = Node2D.new()
+	_stick.modulate.a = IDLE_ALPHA
+	add_child(_stick)
+	var base := PackedVector2Array()
+	var knob := PackedVector2Array()
+	for i in 48:
+		base.append(Vector2.from_angle(TAU * i / 48.0) * STICK_RADIUS)
+		knob.append(Vector2.from_angle(TAU * i / 48.0) * STICK_KNOB)
+	_add_outline_shape(_stick, base)
+	# 四個方向的小箭頭,讓人一眼看出可以上下左右推
+	for direction: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		var arrow := Polygon2D.new()
+		var tip := direction * (STICK_RADIUS - 12.0)
+		var side := direction.orthogonal() * 9.0
+		arrow.polygon = PackedVector2Array([tip, tip - direction * 13.0 + side, tip - direction * 13.0 - side])
+		arrow.color = Color(BORDER_COLOR, 0.55)
+		_stick.add_child(arrow)
+	_stick_knob = Node2D.new()
+	_stick.add_child(_stick_knob)
+	_add_outline_shape(_stick_knob, knob)
+
+
+## 手指按在搖桿上、拖動、放開。搖桿只認第一根按上來的手指,其他手指照常按右邊的按鈕。
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if _stick_finger < 0 and touch.position.distance_to(_stick.position) <= STICK_CATCH:
+				_stick_finger = touch.index
+				_push_stick(touch.position)
+		elif touch.index == _stick_finger:
+			_release_stick()
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.index == _stick_finger:
+			_push_stick(drag.position)
+
+
+## 手指在 at(畫面座標):握把跟過去,並依方向按住上下左右(八個方向)。
+func _push_stick(at: Vector2) -> void:
+	var offset := at - _stick.position
+	_stick_knob.position = offset.limit_length(STICK_TRAVEL)
+	_stick.modulate.a = PRESSED_ALPHA
+	var want: Dictionary = {}
+	if offset.length() >= STICK_DEAD:
+		var direction := offset.normalized()
+		if direction.x <= -STICK_AXIS:
+			want["left"] = true
+		elif direction.x >= STICK_AXIS:
+			want["right"] = true
+		if direction.y <= -STICK_AXIS:
+			want["up"] = true
+		elif direction.y >= STICK_AXIS:
+			want["down"] = true
+	for action_name in STICK_ACTIONS:
+		var action := GameState.action(player_id, action_name)
+		if want.has(action_name) and not _stick_held.has(action_name):
+			_stick_held[action_name] = true
+			Input.action_press(action)
+		elif not want.has(action_name) and _stick_held.has(action_name):
+			_stick_held.erase(action_name)
+			Input.action_release(action)
+
+
+func _release_stick() -> void:
+	_stick_finger = -1
+	for action_name: String in _stick_held.keys():
+		Input.action_release(GameState.action(player_id, action_name))
+	_stick_held.clear()
+	if _stick != null:
+		_stick_knob.position = Vector2.ZERO
+		_stick.modulate.a = IDLE_ALPHA
 
 
 func set_match_over(is_over: bool) -> void:
@@ -135,57 +189,15 @@ func set_labels(back_text: String, rematch_text: String) -> void:
 	_rematch_button.text = rematch_text
 
 
-# ---------- 衝刺鍵 ----------
+# ---------- 脫出鍵 ----------
 
-func _is_hit() -> bool:
-	return fighter != null and fighter.can_escape()
-
-
-func _is_teleporting() -> bool:
-	return fighter != null and fighter.state == Fighter.State.TELEPORT
-
-
-func _on_dash_pressed() -> void:
-	if _is_hit():
-		_pulse("escape")
-		return
-	_dash_held = true
-	_dash_time = 0.0
-	_teleport_timer = 0.0
-	_teleport_done = false
-	Input.action_press(GameState.action(player_id, "dash"))
-
-
-func _on_dash_released() -> void:
-	if _dash_held:
-		_dash_held = false
-		Input.action_release(GameState.action(player_id, "dash"))
-
-
-## 代替玩家按一下某個動作。
-func _pulse(action_name: String) -> void:
-	var action := GameState.action(player_id, action_name)
-	if not _pulses.has(action):
-		Input.action_press(action)
-	_pulses[action] = PULSE_TIME
-
-
-func _update_dash_label() -> void:
-	var text := DASH_TEXT
-	var color := Color.WHITE
-	if _is_hit():
-		text = ESCAPE_TEXT
-		# 氣不夠脫出時顯示得暗一點
+## 只有挨打、可以脫出的時候才出現;氣不夠脫出時顯示得暗一點。
+func _update_escape_button() -> void:
+	var usable := fighter != null and fighter.can_escape()
+	_escape_button.visible = usable
+	if usable:
 		var affordable := fighter.energy >= fighter.escape_cost()
-		color = Color(1.0, 0.75, 0.35) if affordable else Color(0.6, 0.6, 0.6)
-	elif _dash_held:
-		# 按住時逐漸變色,提示快要變成幽步
-		var progress := clampf(_dash_time / TELEPORT_HOLD, 0.0, 1.0)
-		color = Color.WHITE.lerp(Color(0.45, 0.9, 1.0), progress)
-		if progress >= 1.0 and not _teleport_done:
-			text = TELEPORT_TEXT
-	_dash_label.text = text
-	_dash_label.modulate = color
+		_escape_label.modulate = Color(1.0, 0.75, 0.35) if affordable else Color(0.6, 0.6, 0.6)
 
 
 # ---------- 招式一的黑閃光芒 ----------
@@ -258,7 +270,6 @@ func _add_button(spec: Dictionary) -> void:
 		circle.radius = button_size.x / 2.0
 		button.shape = circle
 	else:
-		# 三角形的判定範圍用整個長方形,比圖形本身大,比較好按
 		var rect := RectangleShape2D.new()
 		rect.size = button_size
 		button.shape = rect
@@ -277,10 +288,6 @@ func _add_button(spec: Dictionary) -> void:
 			_add_outline_shape(button, points)
 		"rect":
 			button.add_child(_make_panel(button_size, 14))
-		"triangle_left":
-			_add_triangle(button, -1.0)
-		"triangle_right":
-			_add_triangle(button, 1.0)
 
 	var label: Label = null
 	if spec.has("text"):
@@ -300,9 +307,10 @@ func _add_button(spec: Dictionary) -> void:
 	button.pressed.connect(func() -> void: button.modulate.a = PRESSED_ALPHA)
 	button.released.connect(func() -> void: button.modulate.a = IDLE_ALPHA)
 	_buttons.append({"key": spec.key, "node": button, "side": spec.side, "offset": spec.offset})
-	if spec.key == "dash":
-		_dash_button = button
-		_dash_label = label
+	if spec.key == "escape":
+		_escape_button = button
+		_escape_label = label
+		button.visible = false
 	elif spec.key == "skill":
 		_skill_button = button
 		_skill_radius = button_size.x / 2.0
@@ -362,17 +370,8 @@ func _make_panel(panel_size: Vector2, corner_radius: int) -> Panel:
 	return face
 
 
-## 方向鍵的三角形。direction 為 -1 時尖端朝左,1 時朝右。
-func _add_triangle(button: TouchScreenButton, direction: float) -> void:
-	_add_outline_shape(button, PackedVector2Array([
-		Vector2(34.0 * direction, 0.0),
-		Vector2(-28.0 * direction, -56.0),
-		Vector2(-28.0 * direction, 56.0),
-	]))
-
-
-## 半透明填色加白色外框的多邊形(圓形與三角形共用)。
-func _add_outline_shape(button: TouchScreenButton, points: PackedVector2Array) -> void:
+## 半透明填色加白色外框的多邊形(按鈕與搖桿共用)。
+func _add_outline_shape(button: Node2D, points: PackedVector2Array) -> void:
 	var fill := Polygon2D.new()
 	fill.polygon = points
 	fill.color = FILL_COLOR
@@ -457,3 +456,5 @@ func _layout() -> void:
 		var x := area.x + offset.x if entry.side == "left" else view.x - area.z - offset.x
 		node.position = Vector2(x, view.y - area.w - offset.y)
 	_skill_glow.position = _skill_button.position
+	_release_stick()  # 畫面大小變了:搖桿換位置,手指要重新按
+	_stick.position = Vector2(area.x + MARGIN.x + STICK_OFFSET.x, view.y - area.w - MARGIN.y - STICK_OFFSET.y)

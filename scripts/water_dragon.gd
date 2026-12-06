@@ -5,8 +5,12 @@ extends Node2D
 ##   facing  往哪邊游(1 = 右)
 ##   grown   身體長出來的比例(0 到 1):結印時在身後慢慢凝聚,放出去時是 1
 ##   fade    不透明度
+##   ground_drop  龍頭離牠那條縱深的地面多高(畫面上的像素)。場地有前後的深度,水龍只咬得到同一條縱深上的人,
+##                所以在牠底下的地面畫一道影子,看得出牠游在哪一條線上;0 就不畫。
 
 const CELL := 4.0                 # 一格方塊的邊長
+const SHADOW := Color(0.0, 0.0, 0.0, 0.3)
+const SHADOW_SIZE := Vector2(96.0, 12.0)  # 影子的長、寬(畫面上的像素)
 const SEGMENTS := 30              # 身體有幾節
 const SPACING := 7.0              # 每一節之間的距離
 const WAVE := 16.0                # 身體擺動的幅度
@@ -18,16 +22,29 @@ const FOAM := Color(0.93, 0.98, 1.0)
 var facing := 1
 var grown := 1.0
 var fade := 1.0
+var ground_drop := 0.0
 var _time := 0.0
+var _shadow: Polygon2D
 
 
 func _ready() -> void:
 	z_index = 3
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	# 影子畫在地面那一層(和角色的影子一樣:地面的圖上面、所有角色後面),不跟著水龍蓋在人身上
+	_shadow = Polygon2D.new()
+	var points := PackedVector2Array()
+	for index in 14:
+		points.append(Vector2(cos(TAU * index / 14.0), sin(TAU * index / 14.0)) * 0.5)
+	_shadow.polygon = points
+	_shadow.z_as_relative = false
+	_shadow.z_index = -3
+	add_child(_shadow)
+	_update_shadow()
 
 
 func _process(delta: float) -> void:
 	_time += delta
+	_update_shadow()
 	queue_redraw()
 
 
@@ -65,6 +82,19 @@ func _draw() -> void:
 		var back := -facing * (4.0 + step * 6.0)
 		_cell(Vector2(back, -18.0 - step * 2.0 + sin(_time * 10.0 + step) * 3.0), LIGHT)
 		_cell(Vector2(back, 18.0 + step * 2.0 + sin(_time * 10.0 + step + 2.0) * 3.0), LIGHT)
+
+
+## 牠底下地面上的影子:在龍頭正下方往身體的方向拖一點,還在凝聚的時候跟著長大。
+## 節點可能被放大(放出去的水龍是 1.4 倍),影子的位置與大小要換算回畫面上的像素。
+func _update_shadow() -> void:
+	_shadow.visible = ground_drop > 0.0 and grown > 0.0
+	if not _shadow.visible:
+		return
+	var zoom := Vector2(maxf(absf(scale.x), 0.01), maxf(absf(scale.y), 0.01))
+	var size := SHADOW_SIZE * clampf(grown, 0.3, 1.0)
+	_shadow.scale = size / zoom
+	_shadow.position = Vector2(-facing * size.x * 0.25, ground_drop) / zoom
+	_shadow.color = Color(SHADOW, SHADOW.a * fade)
 
 
 ## 以 center 為中心、直徑 size 格的一團方塊(四個角削掉,看起來比較圓)。

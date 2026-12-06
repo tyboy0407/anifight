@@ -4,7 +4,9 @@ extends Fighter
 ## 外型是災病咒靈(assets/characters/curse_pox):又高又瘦、披頭散髮的老婆婆模樣,比一般角色高一個頭。
 ##
 ## 招式一「追憶」(不耗氣,有冷卻):吐出一團黑霧往前飄。被打中的人陷入回憶(Fighter.haunt):
-##   幾秒內放不出任何招式,畫面變暗,耳邊浮出不想記起的話。防禦或閃開就沒事。
+##   幾秒內放不出任何招式,畫面變暗,耳邊浮出不想記起的話。
+##   黑霧沿著吐出去那一刻的縱深直直飄(一大團,縱深上比一般飛行道具寬一點:FOG_LANE),
+##   往裡或往外走開、或跳過去就沒事。
 
 const SIZE := 1.25                      # 比一般角色高
 const HURT_SIZE := Vector2(54, 136)     # 受擊範圍跟著變高
@@ -14,6 +16,7 @@ const FOG_RELEASE := 0.42
 const FOG_SPEED := 430.0
 const FOG_RANGE := 780.0
 const FOG_SIZE := 96.0
+const FOG_LANE := 40.0                  # 縱深上打得到多遠(離它飄的那一條線)
 const FOG_DAMAGE := 45
 const FOG_COOLDOWN := 6.5
 const FOG_FIRST := 2.5                  # 回合開始後多久才會第一次吐霧
@@ -25,6 +28,7 @@ const WHISPER_INTERVAL := 0.7
 var _fog_move: AttackData
 var _fog: ColorRect
 var _fog_at := Vector2.ZERO
+var _fog_ground := 0.0                  # 黑霧飄在哪一條縱深上(吐出去那一刻腳下的地面)
 var _fog_dir := 1
 var _fog_left := 0.0                    # 還能飄多遠;0 以下就是場上沒有黑霧
 var _fog_cooldown := 0.0
@@ -88,6 +92,7 @@ func _release_fog() -> void:
 	_clear_fog()
 	_fog_dir = facing
 	_fog_at = global_position + Vector2(facing * 60.0, -64.0)
+	_fog_ground = ground_y  # 之後就留在這一條縱深上飄,咒靈走開了也不會跟著跑
 	_fog_left = FOG_RANGE
 	_fog = _spawn_rect(Vector2(FOG_SIZE, FOG_SIZE), FOG_COLOR, _fog_at, 3, "void")
 
@@ -101,7 +106,7 @@ func _tick_fog(delta: float) -> void:
 	_fog_left -= step
 	if is_instance_valid(_fog):
 		_fog.position = _fog_at - _fog.size / 2.0
-	if _rect_hits_opponent(_fog_at, Vector2(FOG_SIZE, FOG_SIZE) * 0.8):
+	if _rect_hits_opponent(_fog_at, Vector2(FOG_SIZE, FOG_SIZE) * 0.8, _fog_ground, FOG_LANE):
 		if _land(_fog_move):
 			opponent.haunt(HAUNT_TIME)
 			_whisper_timer = 0.0
@@ -168,6 +173,21 @@ func _whisper() -> void:
 ## 給電腦對手的提示:黑霧放得出來的時候,對手在飄得到的距離內才放。
 func ai_skill_range() -> float:
 	return FOG_RANGE * 0.8 if _fog_cooldown <= 0.0 else 0.0
+
+
+## 黑霧只打它飄的那一條縱深(比一般飛行道具寬一點)。
+func ai_skill_lane() -> float:
+	return FOG_LANE
+
+
+## 給電腦對手的提示:飄過來的黑霧(往裡或往外走出它那一條線就躲得掉)。
+func ai_hazards() -> Array[Dictionary]:
+	if _fog_left <= 0.0:
+		return []
+	# 黑霧接下來半秒會飄過的那一段
+	var ahead := minf(_fog_left, FOG_SPEED * 0.5)
+	return [{"x": _fog_at.x + _fog_dir * ahead / 2.0, "half_width": ahead / 2.0 + FOG_SIZE / 2.0, "time": 0.5,
+			"ground": _fog_ground, "reach": FOG_LANE}]
 
 
 func ai_skill2_ready() -> bool:

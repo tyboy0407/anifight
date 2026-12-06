@@ -16,6 +16,13 @@ extends Fighter
 ##       對手落地前按普通攻擊:衝過去抓住對手往上拋,再跳上去用爪子連抓。
 ##     大招不能用。
 ##   時間到了之後陷入虛脫,到這一回合結束都放不出任何招式(只剩普通攻擊)。
+##
+## 場地有縱深之後(見 fighter.gd 的「縱深」):
+##   影分身各自站在自己的縱深上(Clone.ground),用走的往對手那條線靠;出拳的那一刻就定在那條線上,
+##     對手往裡、往外走開就揮空。對手的揮擊、招式也要和分身在同一條線上才打得到它。
+##   螺旋丸、爪擊、尾獸螺旋丸都是「朝著前面衝」:衝的時候只會往對手的縱深修正一點點(RUSH_TRACK),側移就躲得掉。
+##   鳴人連擊的分身是直接冒在對手身邊,縱深上寬一點(BARRAGE_LANE);圍住之後本體跳到對手那條線上把人砸下去。
+##   尾獸螺旋丸之後的追擊是確定打中才有的,直接衝到對手那條線上。
 
 const CHAKRA_COLOR := Color(0.45, 0.8, 1.0)
 const CLONE_COLOR := Color(1.0, 0.72, 0.3)
@@ -39,6 +46,8 @@ const CLONE_HEALTH_RATIO := 0.1
 const CLONE_CAST := 0.42
 const CLONE_RELEASE := 0.24
 const CLONE_SPEED := 270.0
+const CLONE_LANE_SPEED := LANE_SPEED * CLONE_SPEED / MOVE_SPEED  # 分身在縱深上走多快(比本尊慢,甩得開)
+const CLONE_LANE_NEAR := 16.0           # 和對手的縱深差在這之內才出拳(出拳後就不再跟,對手走開會揮空)
 const CLONE_SLOT := 74.0                # 站在對手身旁多遠
 const CLONE_REACH := 92.0               # 離對手這麼近就出拳
 const CLONE_WINDUP := 0.26
@@ -61,10 +70,13 @@ const BIG_BALL_SIZE := 150.0
 const BIG_BALL_SCALE := 0.82            # 大型螺旋丸的圖要縮到多大
 const BALL_SIDE := Vector2(24, -58)     # 凝聚時球心的位置(腰前)
 const BALL_HAND := Vector2(74, -74)     # 推出時球心的位置
+const BIG_BALL_LANE := 48.0             # 大型螺旋丸在縱深上打得到多遠(一般的是 LANE_REACH)
+const RUSH_TRACK := 90.0                # 往前衝的招式,衝的時候每秒往對手的縱深修正多少(很慢:側移躲得掉)
 # 鳴人連擊
 const BARRAGE_COST := 300
 const BARRAGE_SEAL := 0.34
 const BARRAGE_RANGE := 340.0
+const BARRAGE_LANE := 50.0              # 分身直接冒在對手身邊:縱深差在這之內都圍得到
 const BARRAGE_BEATS := 8
 const BARRAGE_INTERVAL := 0.12
 const BARRAGE_HOLD := 1.5               # 對手被圍住多久(要撐到被踢上天)
@@ -114,6 +126,7 @@ enum Beast { NONE, CLAW_WINDUP, CLAW_RUSH, BALL_CHARGE, BALL_RUSH, CHASE_DASH, C
 ## 場上的一個影分身。
 class Clone:
 	var node: Node2D
+	var ground := 0.0        # 它腳下地面的 y(所在的縱深);node 的 y 永遠等於它
 	var slot := 0            # 0:繞到對手背後;1:站在本體這一側
 	var facing := 1
 	var health := 0
@@ -137,7 +150,6 @@ var _finish_punched := false
 
 var _clones: Array[Clone] = []
 var _clone_move: AttackData
-var _floor_y := 0.0
 
 var _ball := Ball.NONE
 var _ball_big := false
@@ -153,6 +165,7 @@ var _barrage_timer := 0.0
 var _barrage_left := 0
 var _barrage_doubles: Array[Node2D] = []
 var _barrage_from := Vector2.ZERO
+var _barrage_from_ground := 0.0    # 起跳時自己站的縱深(跳的途中換到對手那條線上)
 var _barrage_hold := Vector2.ZERO  # 本體起跳後,對手被定在半空的位置
 var _beat_move: AttackData
 var _kick_up_move: AttackData
@@ -175,6 +188,7 @@ var _beast_timer := 0.0
 var _beast_left := 0
 var _beast_orb: ColorRect
 var _beast_from := Vector2.ZERO
+var _beast_from_ground := 0.0      # 追擊衝出去時自己站的縱深
 var _beast_hold := Vector2.ZERO
 var _beast_victim := Vector2.ZERO
 var _ghost_timer := 0.0
@@ -193,7 +207,6 @@ var _status_label: Label
 func _ready() -> void:
 	super()
 	_preload_sheet(FX_DIR)
-	_floor_y = global_position.y
 	if _has_sprite:
 		_plain_frames = _sprite.sprite_frames
 		var fox := SpriteSheetLoader.load_character(FOX_SPRITES)
@@ -252,7 +265,7 @@ func _build_moves() -> void:
 	_big_ball_move = _remote(BIG_BALL_DAMAGE, Vector2(840, -380), 0.0, true)
 	_big_ball_move.tumbles = true
 
-	# 鳴人連擊:對手被分身圍住,擋不了;整套不受連段上限限制
+	# 鳴人連擊:對手被分身圍住,什麼屏障都擋不了(unblockable);整套不受連段上限限制
 	_beat_move = _remote(BARRAGE_DAMAGE, Vector2.ZERO, 0.3, false)
 	_kick_up_move = _remote(BARRAGE_KICK_DAMAGE, Vector2(0, -1050), 0.0, true)
 	_slam_move = _remote(BARRAGE_SLAM_DAMAGE, Vector2(60, 1500), 0.0, true)
@@ -306,7 +319,6 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_chase_time = 0.0
 	_next_queued = false
 	super(spawn_position, spawn_facing)
-	_floor_y = spawn_position.y
 	if puppet_of == null and _story_rampage != "auto":
 		_rage_used = true  # 不會因為血量見底而爆走
 		if _story_rampage == "always":
@@ -327,8 +339,6 @@ func _physics_process(delta: float) -> void:
 	if _chase_time > 0.0 and _can_chase() and _pressed("attack"):
 		_start_chase()
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
 	_tick_ball(delta)
 	_tick_barrage(delta)
 	_tick_beast(delta)
@@ -346,9 +356,8 @@ func _start_cast(duration: float, release_at: float, callback: Callable, animati
 # ---------- 招式的入口 ----------
 
 func _try_character_actions() -> bool:
-	if (_exhausted or in_rampage()) and _raw_super_pressed():
-		# 大招放不出來:把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
+	if _exhausted or in_rampage():
+		# 大招放不出來:把這一下按鍵丟掉,免得爆走剛結束的那一瞬間才放出來
 		_buffer.erase("super")
 	if _exhausted:
 		_buffer.erase("skill")
@@ -371,15 +380,7 @@ func _try_character_actions() -> bool:
 	elif _spend_energy(BALL_COST):
 		_start_ball()
 		return true
-	if which == 2:
-		# 氣不夠:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-		_buffer.erase("skill")
-		_buffer.erase("skill2")
 	return false
-
-
-func _raw_super_pressed() -> bool:
-	return _pressed("super") or (direction_combos and _pressed("special") and _held("down"))
 
 
 ## 虛脫時連通用的大招也放不出來;尾獸爆走時不能用鳴人連擊。
@@ -452,10 +453,11 @@ func _finisher_strike() -> void:
 	var foe := opponent
 	var caught := false
 	var at := global_position + Vector2(facing * 150.0, -190.0)
-	if foe != null and not foe.is_invulnerable():
+	# 分身是出現在對手頭上,但只追得到和本體同一條縱深上的人(連段途中本體會自己往對手那邊靠,見 _lane_assist)
+	if foe != null and not foe.is_invulnerable() and lane_hits(foe):
 		var ahead := (foe.global_position.x - global_position.x) * facing
-		var airborne := foe.state == State.LAUNCHED or not foe.is_on_floor()
-		if ahead >= -50.0 and ahead <= (FINISH_REACH if airborne else FINISH_NEAR) and _floor_y - foe.global_position.y <= FINISH_HEIGHT:
+		var airborne := foe.state == State.LAUNCHED or not foe.on_ground()
+		if ahead >= -50.0 and ahead <= (FINISH_REACH if airborne else FINISH_NEAR) and foe.height() <= FINISH_HEIGHT:
 			caught = true
 			at = foe.global_position + Vector2(0, -BODY_SIZE.y - 20.0)
 	if in_rampage():
@@ -466,14 +468,14 @@ func _finisher_strike() -> void:
 		Sfx.play("poof")
 	if not caught:
 		return
-	if foe.state != State.LAUNCHED and foe.is_on_floor():
+	if foe.state != State.LAUNCHED and foe.on_ground():
 		# 對手還站在地上:被踩得動彈不得,最後一拳照樣打得到
 		foe.take_hit(_stomp_move, self)
 		return
 	if not _land(_spike_move) or foe.state != State.LAUNCHED:
 		return
-	# 往下打到身前:算好速度,讓人剛好在最後一拳揮出去的時候落到拳頭前面
-	var target := Vector2(global_position.x + facing * FINISH_DROP.x, _floor_y + FINISH_DROP.y)
+	# 往下打到身前:算好速度,讓人剛好在最後一拳揮出去的時候落到拳頭前面(高度照他自己腳下的地面算)
+	var target := Vector2(global_position.x + facing * FINISH_DROP.x, foe.ground_y + FINISH_DROP.y)
 	target.x = clampf(target.x, arena_min_x, arena_max_x)
 	var time := maxf(_move.startup - _state_time, 0.06)
 	foe.velocity = (target - foe.global_position) / time - Vector2(0, GRAVITY * time * 0.5)
@@ -491,9 +493,18 @@ func _finisher_punch() -> void:
 # ---------- 分身的樣子 ----------
 
 ## 一個和自己長得一樣、會播動畫的分身,放在場景裡;回傳裝著它的節點,原點在腳底。
-func _make_double(at: Vector2, face: int, animation: String = "idle") -> Node2D:
+## grounded 是它站在地上(at 就是它腳下的地面):腳下有影子,前後的遮擋照它所在的縱深排。
+func _make_double(at: Vector2, face: int, animation: String = "idle", grounded: bool = false) -> Node2D:
 	var holder := Node2D.new()
-	holder.z_index = -1
+	holder.z_index = _double_layer(at.y) if grounded else -1
+	if grounded and _shadow != null:
+		# 和本體一樣的影子:分身站在別條縱深上的時候,看得出它踩在哪裡
+		var shadow := Polygon2D.new()
+		shadow.polygon = _shadow.polygon
+		shadow.color = _shadow.color
+		shadow.z_as_relative = false
+		shadow.z_index = _shadow.z_index
+		holder.add_child(shadow)
 	if _has_sprite:
 		var sprite := AnimatedSprite2D.new()
 		sprite.name = "Sprite"
@@ -514,6 +525,19 @@ func _make_double(at: Vector2, face: int, animation: String = "idle") -> Node2D:
 	holder.global_position = at
 	_double_play(holder, animation, face)
 	return holder
+
+
+## 站在 ground 這條縱深上的分身要畫在哪一層:比兩個人都靠近鏡頭就在最前面,夾在中間就蓋住裡面那個人,
+## 其餘(包含和人站同一條線)在人的後面。(兩個人自己是裡面的 0、外面的 1,見 Fighter._update_shadow。)
+func _double_layer(ground: float) -> int:
+	var far := ground_y
+	var near := ground_y
+	if opponent != null:
+		far = minf(far, opponent.ground_y)
+		near = maxf(near, opponent.ground_y)
+	if ground > near + 1.0:
+		return 2
+	return 0 if ground > far + 1.0 else -1
 
 
 ## 換分身正在播的動畫。duration 大於 0 時調整速度,讓動畫剛好在這段時間內播完;restart 是從頭再播一次。
@@ -585,7 +609,9 @@ func _summon_clone() -> void:
 	clone.mode = CloneMode.APPEAR
 	clone.cooldown = CLONE_FIRST
 	var x := clampf(global_position.x + facing * (70.0 if clone.slot == 0 else -60.0), arena_min_x, arena_max_x)
-	clone.node = _make_double(Vector2(x, _floor_y), facing)
+	# 出現在本體這條縱深上,之後自己往對手那條線走
+	clone.ground = clampf(ground_y, LANE_TOP, LANE_BOTTOM)
+	clone.node = _make_double(Vector2(x, clone.ground), facing, "idle", true)
 	_clones.append(clone)
 	_poof(clone.node.global_position)
 
@@ -622,7 +648,6 @@ func _tick_clones(delta: float) -> void:
 		clone.time += delta
 		clone.cooldown = maxf(clone.cooldown - delta, 0.0)
 		var at := clone.node.global_position
-		at.y = _floor_y
 		match clone.mode:
 			CloneMode.APPEAR:
 				if clone.time >= 0.2:
@@ -635,19 +660,27 @@ func _tick_clones(delta: float) -> void:
 				# 站在本體身後幫忙凝聚螺旋丸(什麼時候放開由 _tick_ball 決定)
 				clone.facing = facing
 				at.x = clampf(global_position.x - facing * 34.0, arena_min_x, arena_max_x)
+				clone.ground = ground_y
 				_double_play(clone.node, "rasengan_charge", clone.facing)
 			CloneMode.MOVE:
 				var target := _clone_target(clone)
 				var gap := target - at.x
+				# 縱深也用走的往對手那條線靠(只有這個狀態會跟;出拳、挨打的時候留在原本的線上)
+				var depth := foe.ground_y - clone.ground
 				if absf(foe.global_position.x - at.x) > 1.0:
 					clone.facing = int(signf(foe.global_position.x - at.x))
-				if absf(gap) > 6.0:
-					at.x += signf(gap) * minf(CLONE_SPEED * delta, absf(gap))
+				var walk := Vector2(signf(gap) if absf(gap) > 6.0 else 0.0, signf(depth) if absf(depth) > 2.0 else 0.0)
+				if walk.x != 0.0 and walk.y != 0.0:
+					walk = walk.normalized()  # 斜著走不會比較快
+				if walk != Vector2.ZERO:
+					at.x += signf(walk.x) * minf(absf(walk.x) * CLONE_SPEED * delta, absf(gap))
+					clone.ground += signf(walk.y) * minf(absf(walk.y) * CLONE_LANE_SPEED * delta, absf(depth))
 					_double_play(clone.node, "walk", clone.facing)
 				else:
 					_double_play(clone.node, "idle", clone.facing)
 				if clone.cooldown <= 0.0 and input_enabled and not foe.is_invulnerable() \
-						and absf(foe.global_position.x - at.x) <= CLONE_REACH and foe.global_position.y >= _floor_y - 70.0:
+						and absf(foe.global_position.x - at.x) <= CLONE_REACH and foe.height() <= 70.0 \
+						and absf(foe.ground_y - clone.ground) <= CLONE_LANE_NEAR:
 					_set_clone_mode(clone, CloneMode.PUNCH)
 					clone.fired = false
 					_double_play(clone.node, "attack1", clone.facing, CLONE_WINDUP + CLONE_RECOVER, true)
@@ -659,7 +692,10 @@ func _tick_clones(delta: float) -> void:
 					_set_clone_mode(clone, CloneMode.MOVE)
 					clone.cooldown = CLONE_INTERVAL
 		if is_instance_valid(clone.node):
+			clone.ground = clampf(clone.ground, LANE_TOP, LANE_BOTTOM)
+			at.y = clone.ground
 			clone.node.global_position = at
+			clone.node.z_index = _double_layer(clone.ground)
 
 
 func _set_clone_mode(clone: Clone, mode: int) -> void:
@@ -667,47 +703,65 @@ func _set_clone_mode(clone: Clone, mode: int) -> void:
 	clone.time = 0.0
 
 
-## 分身的一拳。挨打的方向、擋不擋得住都要照分身站的位置算,所以出手的那一刻先把自己「借放」到分身那裡。
+## 分身的一拳:只打得到和「分身」同一條縱深上的對手(和本體站在哪裡無關)。
+## 挨打的方向要照分身站的位置算,所以出手的那一刻先把自己「借放」到分身那裡。
 func _clone_punch(clone: Clone) -> void:
 	var from := clone.node.global_position
 	var center := from + Vector2(clone.facing * 54.0, -66.0)
 	_spawn_effect("swish", center, Color(1.0, 0.97, 0.75), 0.8, clone.facing < 0)
-	if not _rect_hits_opponent(center, CLONE_HIT_SIZE):
+	if not _rect_hits_opponent(center, CLONE_HIT_SIZE, clone.ground):
 		return
 	var own_position := global_position
+	var own_ground := ground_y
 	var own_facing := facing
 	global_position = from
+	ground_y = clone.ground
 	facing = clone.facing
 	opponent.take_hit(_clone_move, self)
 	global_position = own_position
+	ground_y = own_ground
 	facing = own_facing
 
 
+## 分身的身體(場景座標,腳踩在它自己的縱深上)。
 func _clone_rect(clone: Clone) -> Rect2:
 	var at := clone.node.global_position
 	return Rect2(at.x - BODY_SIZE.x / 2.0, at.y - BODY_SIZE.y, BODY_SIZE.x, BODY_SIZE.y)
 
 
-## 對手的普通攻擊掃到分身:同一下揮擊只算一次。
+## 對手的普通攻擊掃到分身:同一下揮擊只算一次。要和分身在同一條縱深上才掃得到。
 func _check_clone_swings() -> void:
 	var swing := opponent.swing_rect()
 	if not swing.has_area():
 		for clone in _clones:
 			clone.struck = false
 		return
+	# 揮擊的框是照對手自己腳下的地面擺的(判定時還會往他的對手那邊上下移一點,見 Fighter._check_hits):
+	# 把那一點移回來,再搬到分身的縱深上,高低就和站在同一條線上一樣比
+	var nudge := opponent._hit_shape.position.y - opponent._hit_base_y
 	for clone: Clone in _clones.duplicate():
-		if not clone.struck and swing.intersects(_clone_rect(clone)):
+		if clone.struck or absf(opponent.ground_y - clone.ground) > LANE_REACH:
+			continue
+		var rect := swing
+		rect.position.y += clone.ground - opponent.ground_y - nudge
+		if rect.intersects(_clone_rect(clone)):
 			clone.struck = true
 			_hurt_clone(clone, opponent.swing_damage())
 
 
 ## 對手的招式(飛行道具、範圍技)掃過場上:碰到的分身直接消失。
-func swept_by(center: Vector2, rect_size: Vector2) -> void:
+## 矩形是照 from_ground 那條縱深描述的:分身的縱深差在 lane_reach 以內才碰得到,高低照各自的地面比。
+func swept_by(center: Vector2, rect_size: Vector2, from_ground: float = NAN, lane_reach: float = LANE_REACH) -> void:
 	if _clones.is_empty():
 		return
 	var area := Rect2(center - rect_size / 2.0, rect_size)
 	for clone: Clone in _clones.duplicate():
-		if area.intersects(_clone_rect(clone)):
+		var rect := area
+		if not is_nan(from_ground):
+			if absf(clone.ground - from_ground) > lane_reach:
+				continue
+			rect.position.y += clone.ground - from_ground
+		if rect.intersects(_clone_rect(clone)):
 			_hurt_clone(clone, clone.health)
 
 
@@ -756,7 +810,9 @@ func _start_ball() -> void:
 	_ball_big = _helper != null
 	if _ball_big:
 		_poof(_helper.node.global_position)
-		_helper.node.global_position.x = clampf(global_position.x - facing * 34.0, arena_min_x, arena_max_x)
+		# 瞬身到本體身後:縱深也換到本體這條線上
+		_helper.ground = clampf(ground_y, LANE_TOP, LANE_BOTTOM)
+		_helper.node.global_position = Vector2(clampf(global_position.x - facing * 34.0, arena_min_x, arena_max_x), _helper.ground)
 		_set_clone_mode(_helper, CloneMode.ASSIST)
 		_poof(_helper.node.global_position, false)
 	_ball_node = _sheet_prop(FX_DIR, "rasengan_big" if _ball_big else "rasengan",
@@ -799,9 +855,10 @@ func _tick_ball(delta: float) -> void:
 				_ball_node.scale = Vector2.ONE * lerpf(0.25, 1.0, grown) * (BIG_BALL_SCALE if _ball_big else 1.0)
 		Ball.RUSH:
 			velocity.x = facing * BALL_RUSH_SPEED
+			_rush_track(delta)
 			_ball_time -= delta
 			var reach := Vector2(BIG_BALL_SIZE + 20.0, BIG_BALL_SIZE + 30.0) if _ball_big else Vector2(BALL_SIZE + 24.0, BALL_SIZE + 40.0)
-			if _rect_hits_opponent(_ball_point(), reach):
+			if _rect_hits_opponent(_ball_point(), reach, NAN, _ball_lane()):
 				velocity.x = 0.0
 				_burst_ball(_land(_big_ball_move if _ball_big else _ball_move))
 			elif _ball_time <= 0.0:
@@ -813,7 +870,19 @@ func _tick_ball(delta: float) -> void:
 	_place_ball()
 
 
-## 螺旋丸炸開。hit 是有沒有確實打中(被擋住也會炸開,只是小一點)。
+## 螺旋丸在縱深上打得到多遠:大型的那顆寬一點。
+func _ball_lane() -> float:
+	return BIG_BALL_LANE if _ball_big else LANE_REACH
+
+
+## 往前衝的招式(螺旋丸、爪擊、尾獸螺旋丸):衝的時候往對手的縱深修正一點點。
+## 出手時差一點沒對齊還是打得到;對手認真往裡、往外走開就追不上(他走得比這個快得多)。
+func _rush_track(delta: float) -> void:
+	if opponent != null:
+		lane_toward(opponent.ground_y, RUSH_TRACK * (_haste() if in_rampage() else 1.0) * delta)
+
+
+## 螺旋丸炸開。hit 是有沒有確實打中(被無下限之類的屏障擋下來也會炸開,只是小一點)。
 func _burst_ball(hit: bool) -> void:
 	var size := (1.0 if _ball_big else 0.6) * (1.0 if hit else 0.7)
 	_spawn_effect("blast", _ball_point(), _bright(CHAKRA_COLOR, 1.6), size)
@@ -863,12 +932,13 @@ func _start_barrage() -> void:
 
 
 ## 結印完成:對手在範圍內就被八個分身圍住,動彈不得。
+## 分身是直接冒在對手身邊,縱深上比一般招式寬(BARRAGE_LANE),但站得夠裡面、夠外面還是圍不到。
 func _release_barrage() -> void:
 	if _barrage != Barrage.SEAL:
 		return
 	var foe := opponent
 	var caught := foe != null and not foe.is_invulnerable() \
-			and absf(foe.global_position.x - global_position.x) <= BARRAGE_RANGE
+			and absf(foe.global_position.x - global_position.x) <= BARRAGE_RANGE and lane_hits(foe, BARRAGE_LANE)
 	if caught:
 		foe.stun(BARRAGE_HOLD)
 		caught = foe.state == State.STUNNED
@@ -881,13 +951,15 @@ func _release_barrage() -> void:
 		_cast_duration = _state_time + BARRAGE_RECOVERY
 		return
 	Sfx.play("poof")
-	var floor_y := maxf(foe.global_position.y, _floor_y)
+	# 分身站在對手腳下的那條縱深上(本體留在原地結印,等一下才跳過去)
+	var floor_y := foe.ground_y
 	for index in BARRAGE_BEATS:
 		var side := -1 if index % 2 == 0 else 1
 		@warning_ignore("integer_division")
 		var x := clampf(foe.global_position.x + side * (58.0 + (index / 2) * 30.0), arena_min_x, arena_max_x)
-		var double := _make_double(Vector2(x, floor_y), -side)
-		double.z_index = 1 if index < 2 else -1
+		var double := _make_double(Vector2(x, floor_y), -side, "idle", true)
+		# 最靠近的兩個擋在對手前面(對手站在外側時他是 1),其餘的在後面
+		double.z_index = 2 if index < 2 else -1
 		_poof(double.global_position, false)
 		_barrage_doubles.append(double)
 	_barrage = Barrage.BEAT
@@ -937,6 +1009,8 @@ func _tick_barrage(delta: float) -> void:
 			var target := _barrage_hold + Vector2(-facing * BARRAGE_ABOVE.x, BARRAGE_ABOVE.y)
 			target.x = clampf(target.x, arena_min_x, arena_max_x)
 			velocity = Vector2.ZERO
+			# 邊跳邊換到對手那條縱深上:之後兩個人都落在對手腳下的地面
+			adopt_ground(lerpf(_barrage_from_ground, foe.ground_y, progress))
 			global_position = _barrage_from.lerp(target, progress) + Vector2(0, -sin(progress * PI) * 46.0)
 			if is_instance_valid(_ball_node):
 				_ball_node.scale = Vector2.ONE * lerpf(0.25, 1.15, progress)
@@ -947,8 +1021,8 @@ func _tick_barrage(delta: float) -> void:
 			_barrage_time -= delta
 			if is_instance_valid(_ball_node):
 				_ball_node.global_position = global_position + Vector2(DIVE_HAND.x * facing, DIVE_HAND.y)
-			var falling := foe != null and foe.state in [State.LAUNCHED, State.KO] and not foe.is_on_floor()
-			if not falling or is_on_floor() or _barrage_time <= 0.0:
+			var falling := foe != null and foe.state in [State.LAUNCHED, State.KO] and not foe.on_ground()
+			if not falling or on_ground() or _barrage_time <= 0.0:
 				_barrage_impact()
 
 
@@ -993,6 +1067,7 @@ func _barrage_leap() -> void:
 	_barrage = Barrage.LEAP
 	_barrage_time = BARRAGE_LEAP
 	_barrage_from = global_position
+	_barrage_from_ground = ground_y
 	_barrage_hold = opponent.global_position
 	_cast_anim = "raise"
 	_anim_restart = true
@@ -1219,6 +1294,7 @@ func _start_chase() -> void:
 	_beast = Beast.CHASE_DASH
 	_beast_time = CHASE_DASH
 	_beast_from = global_position
+	_beast_from_ground = ground_y
 	_ghost_timer = 0.0
 	Sfx.play("dash")
 	# 節奏由 _tick_beast 自己推進
@@ -1239,6 +1315,7 @@ func _tick_beast(delta: float) -> void:
 	match _beast:
 		Beast.CLAW_RUSH:
 			velocity.x = facing * CLAW_SPEED
+			_rush_track(delta)
 			_beast_time -= delta
 			_leave_trail(delta)
 			var center := global_position + Vector2(facing * 62.0, -58.0)
@@ -1257,6 +1334,7 @@ func _tick_beast(delta: float) -> void:
 			_place_orb(global_position + Vector2(BALL_SIDE.x * facing, BALL_SIDE.y), lerpf(20.0, BEAST_BALL_SIZE, grown))
 		Beast.BALL_RUSH:
 			velocity.x = facing * BEAST_BALL_SPEED
+			_rush_track(delta)
 			_beast_time -= delta
 			var point := global_position + Vector2(BALL_HAND.x * facing, BALL_HAND.y)
 			_place_orb(point, BEAST_BALL_SIZE)
@@ -1284,8 +1362,10 @@ func _tick_beast(delta: float) -> void:
 			var progress := 1.0 - clampf(_beast_time / CHASE_DASH, 0.0, 1.0)
 			var target := foe.global_position + Vector2(-facing * 58.0, 0)
 			target.x = clampf(target.x, arena_min_x, arena_max_x)
-			target.y = minf(target.y, _floor_y)
+			target.y = minf(target.y, foe.ground_y)
 			velocity = Vector2.ZERO
+			# 確定打中才有的追擊:連縱深一起衝到對手那條線上,之後整套都在他腳下的地面上演
+			adopt_ground(lerpf(_beast_from_ground, foe.ground_y, progress))
 			global_position = _beast_from.lerp(target, progress)
 			if _beast_time <= 0.0:
 				_chase_grab()
@@ -1334,8 +1414,9 @@ func _chase_pounce() -> void:
 	var foe := opponent
 	_leave_ghost()
 	_face_opponent()
-	global_position = foe.global_position + Vector2(-facing * 54.0, 12.0)
-	global_position.x = clampf(global_position.x, arena_min_x, arena_max_x)
+	adopt_ground(foe.ground_y)
+	var beside := foe.global_position + Vector2(-facing * 54.0, 12.0)
+	global_position = Vector2(clampf(beside.x, arena_min_x, arena_max_x), minf(beside.y, ground_y))
 	velocity = Vector2.ZERO
 	_beast = Beast.CHASE_SWIPE
 	_beast_hold = global_position
@@ -1403,9 +1484,17 @@ func ai_skill_range() -> float:
 		return 0.0
 	if in_rampage():
 		return CLAW_SPEED * CLAW_TIME + 60.0 if energy >= CLAW_COST else 0.0
-	if ai_saving_energy() or energy < CLONE_COST or _clones.size() >= CLONE_MAX or not _ai_opponent_cannot_interrupt(230.0):
+	if ai_saving_energy() or energy < CLONE_COST or _clones.size() >= CLONE_MAX:
+		return 0.0
+	# 對手離得遠,或是縱深差很多(一時打不到這邊)才結印
+	if not _ai_opponent_cannot_interrupt(230.0) and opponent != null and lane_hits(opponent, LANE_REACH + 40.0):
 		return 0.0
 	return INF if randf() < AI_CLONE_CHANCE else 0.0
+
+
+## 影分身在哪一條縱深都能叫(分身會自己走過去);爪擊要對得上。
+func ai_skill_lane() -> float:
+	return LANE_REACH if in_rampage() else INF
 
 
 func ai_skill2_ready() -> bool:
@@ -1418,6 +1507,55 @@ func ai_skill2_range() -> float:
 	if in_rampage():
 		return BEAST_BALL_SPEED * BEAST_BALL_TIME + BALL_HAND.x
 	return BALL_RUSH_SPEED * BALL_RUSH_TIME + BALL_HAND.x
+
+
+## 螺旋丸、尾獸螺旋丸都是往前衝的:要先對齊(衝的時候那一點點修正不算進去,免得對手一動就落空)。
+func ai_skill2_lane() -> float:
+	return LANE_REACH
+
+
+## 鳴人連擊在縱深上寬一點;留一點餘裕,對手在結印的時候走一兩步還圍得到。
+func ai_super_lane() -> float:
+	return BARRAGE_LANE - 14.0
+
+
+## 給電腦對手的提示:正在凝聚、正要衝過來的招式,都只打自己這條縱深——往裡或往外走開就躲得掉。
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if state != State.CAST:
+		return hazards
+	var run := 0.0    # 從現在的位置還會往前衝多遠
+	var left := 0.0   # 離判定結束還有幾秒
+	var reach := LANE_REACH
+	if _ball == Ball.CHARGE:
+		run = BALL_RUSH_SPEED * BALL_RUSH_TIME
+		left = maxf(BALL_CHARGE - _state_time, 0.0) + BALL_RUSH_TIME
+		reach = _ball_lane()
+	elif _ball == Ball.RUSH:
+		run = BALL_RUSH_SPEED * _ball_time
+		left = _ball_time
+		reach = _ball_lane()
+	elif _beast == Beast.CLAW_WINDUP:
+		run = CLAW_SPEED * CLAW_TIME
+		left = maxf(_cast_release - _state_time, 0.0) + CLAW_TIME
+	elif _beast == Beast.CLAW_RUSH:
+		run = CLAW_SPEED * _beast_time
+		left = _beast_time
+	elif _beast == Beast.BALL_CHARGE:
+		run = BEAST_BALL_SPEED * BEAST_BALL_TIME
+		left = maxf(_cast_release - _state_time, 0.0) + BEAST_BALL_TIME
+	elif _beast == Beast.BALL_RUSH:
+		run = BEAST_BALL_SPEED * _beast_time
+		left = _beast_time
+	if left > 0.0:
+		var length := run + BALL_HAND.x + (BIG_BALL_SIZE if _ball_big else BALL_SIZE) / 2.0
+		hazards.append({"x": global_position.x + facing * length / 2.0, "half_width": length / 2.0, "time": left,
+				"ground": ground_y, "reach": reach})
+	elif _barrage == Barrage.SEAL:
+		# 結印中:範圍內、縱深差不多的人會被圍住
+		hazards.append({"x": global_position.x, "half_width": BARRAGE_RANGE, "time": maxf(BARRAGE_SEAL - _state_time, 0.0),
+				"ground": ground_y, "reach": BARRAGE_LANE})
+	return hazards
 
 
 ## 尾獸螺旋丸打中了:馬上按普攻追擊。

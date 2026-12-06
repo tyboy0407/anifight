@@ -5,11 +5,17 @@ extends GetoFighter
 ##
 ## 普通攻擊(按四下):拳、踢、拳,第四下一記重拳把對手打退,接著叫出一群飛魚咒靈往前衝撞。
 ##   蠕蟲型(skill,1 格氣 + 1 顆):蠕蟲咒靈從前方地面竄出來,打中一片範圍,附加【流血】5 秒。
-##   魟魚型(上 + skill,3 格氣 + 1 顆):騎上魟魚咒靈 10 秒。期間可以在空中飛:
-##     跳 = 往上、防禦 = 往下、左右 = 左右;只能用普通攻擊,普通攻擊變成朝對手連續射出飛魚(按住連發)。
-##     被擊飛、定身就會摔下來。
-##   來吧!虹龍(下 + special,4 格氣 + 1 顆):龍型咒靈往前衝,咬住對手連續撕咬,
-##     接著把人拖上半空再俯衝砸回地面。第一口被擋住就咬不住人。
+##   魟魚型(skill2,3 格氣 + 1 顆):騎上魟魚咒靈 10 秒。期間浮在半空(高度是自動的):
+##     搖桿左右 = 左右飛、上下 = 往裡往外(縱深);只能用普通攻擊,普通攻擊變成朝對手連續射出飛魚(按住連發)。
+##     再按一次跳就下來;被擊飛、定身也會摔下來。
+##   來吧!虹龍(super,4 格氣 + 1 顆):龍型咒靈往前衝,咬住對手連續撕咬,
+##     接著把人拖上半空再俯衝砸回地面。
+##
+## 縱深(場地有前後):
+##   第四下的飛魚沿著自己這條線直直飛出去。蠕蟲從自己這條線的地面竄出來,範圍大,縱深上打得到 WORM_LANE。
+##   騎著魟魚射的飛魚是瞄準著人射的:左右、高低、縱深都對著對手「現在」的位置,他走開(往哪個方向都行)就落空。
+##   虹龍沿著自己這條線衝出去,途中只會慢慢往對手那條線偏(DRAGON_TRACK):看到喊招就往裡或往外走開躲得掉。
+##   咬住之後整段演出都在對手腳下那條線上,最後砸回他自己的地面。
 
 const FISH_COLOR := Color(0.6, 0.85, 1.0)
 const WORM_COLOR := Color(0.95, 0.72, 0.78)
@@ -32,6 +38,7 @@ const WORM_DELAY := 0.16          # 竄出來之後多久咬下去
 const WORM_AHEAD := 40.0          # 從腳前多遠的地面竄出來
 const WORM_OFFSET := Vector2(130, -84)   # 判定的中心(相對竄出來的那一點)
 const WORM_SIZE := Vector2(250, 168)
+const WORM_LANE := 50.0           # 縱深上打得到多遠(一片範圍:比一般招式寬)
 const WORM_DAMAGE := 130
 const WORM_LAUNCH := Vector2(260, -520)
 const WORM_BLEED := 5.0
@@ -40,10 +47,10 @@ const RAY_COST := 300
 const RAY_CAST := 0.4
 const RAY_RELEASE := 0.28
 const RAY_TIME := 10.0
-const RAY_SPEED := 380.0          # 左右飛的速度
-const RAY_CLIMB := 340.0          # 上下飛的速度
-const RAY_CEILING := 280.0        # 最高飛到離地多高
-const RAY_RISE := 0.28            # 剛騎上去會自己升起來這麼久
+const RAY_SPEED := 380.0          # 左右飛的速度(往裡往外也照同樣的比例比走路快)
+const RAY_CLIMB := 340.0          # 升到定點的速度
+const RAY_HOVER := 120.0          # 自動停在離地多高的地方
+const RAY_RISE := 0.28            # 剛騎上去這段時間內按跳不會下來(免得結印時多按的那一下馬上解除)
 const RAY_FIRE := 0.24            # 按住普通攻擊時,每隔多久射一隻飛魚
 const RAY_FISH_DAMAGE := 18
 const RAY_FISH_SPEED := 1050.0
@@ -57,6 +64,8 @@ const DRAGON_SPEED := 1500.0
 const DRAGON_RANGE := 900.0
 const DRAGON_HEIGHT := -68.0      # 龍頭離地多高
 const DRAGON_HEAD := Vector2(120, 110)
+const DRAGON_LANE := 40.0         # 縱深上咬得到多遠(龍頭比人大)
+const DRAGON_TRACK := 90.0        # 衝的途中往對手那條線偏過去的速度(比人走得慢)
 const DRAGON_SNOUT := 40.0        # 判定的中心在龍頭中心前方多遠(嘴在頭的前半)
 const DRAGON_JAW := 66.0          # 被咬住的人掛在龍頭中心前方多遠
 const DRAGON_FIRST := 40          # 咬住的那一口
@@ -81,6 +90,8 @@ class Fish:
 	var node: Node2D
 	var velocity := Vector2.ZERO
 	var left := 0.0          # 還能飛多遠
+	var ground := 0.0        # 牠所在的縱深(腳下地面的 y)
+	var lane_rate := 0.0     # 每秒在縱深上移動多少(瞄準著人射的才有)
 	var move: AttackData
 
 
@@ -99,6 +110,7 @@ var _worm_move: AttackData
 var _worm_pending := false
 var _worm_time := 0.0
 var _worm_at := Vector2.ZERO
+var _worm_ground := 0.0          # 蠕蟲竄出來的那條縱深
 var _worm_dir := 1
 
 var _riding := false
@@ -114,6 +126,7 @@ var _dragon := Dragon.NONE
 var _dragon_time := 0.0
 var _dragon_dir := 1
 var _dragon_at := Vector2.ZERO
+var _dragon_ground := 0.0        # 龍所在的縱深;咬住人之後就是他腳下的地面
 var _dragon_from := Vector2.ZERO
 var _dragon_to := Vector2.ZERO
 var _dragon_travel := 0.0
@@ -207,8 +220,7 @@ func _physics_process(delta: float) -> void:
 
 func _try_character_actions() -> bool:
 	if _super_pressed() and energy < super_cost():
-		# 虹龍放不出來(氣或咒靈不夠、還沒醒):把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
+		# 虹龍放不出來(氣或咒靈不夠、還沒醒):把這一下按鍵丟掉,不留到之後
 		_buffer.erase("super")
 		return false
 	if _skill2_pressed():
@@ -216,8 +228,7 @@ func _try_character_actions() -> bool:
 			_use_stock(1)
 			_start_ray()
 			return true
-		# 放不出來:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-		_buffer.erase("skill")
+		# 放不出來:把這一下按鍵丟掉,不留到之後
 		_buffer.erase("skill2")
 		return false
 	if _skill1_pressed():
@@ -274,19 +285,24 @@ func _tick_volley() -> void:
 		_volley_fired += 1
 
 
-func _spawn_fish(from: Vector2, heading: Vector2, speed: float, reach: float, move: AttackData) -> void:
+## 放一隻飛魚。牠在放出來那一刻自己站的那條縱深上飛(from、heading 都是照那條線算的:左右與高低);
+## lane_rate 不是 0 的話,飛的途中縱深也跟著移(瞄準著人射的,見 _shoot_fish)。
+func _spawn_fish(from: Vector2, heading: Vector2, speed: float, reach: float, move: AttackData, lane_rate: float = 0.0) -> void:
 	var fish := Fish.new()
 	fish.node = _sheet_prop(FX_DIR, "fish", Vector2(40, 16), FISH_COLOR)
 	fish.node.global_position = from
 	fish.velocity = heading * speed
 	fish.left = reach
 	fish.move = move
-	# 圖是朝右的:往左飛就整個左右翻過來,再照飛的方向傾斜
-	if heading.x < 0.0:
+	fish.ground = ground_y
+	fish.lane_rate = lane_rate
+	# 圖是朝右的:往左飛就整個左右翻過來,再照畫面上飛的方向傾斜(縱深的移動在畫面上也是上下)
+	var seen := (fish.velocity + Vector2(0, lane_rate)).normalized()
+	if seen.x < 0.0:
 		fish.node.scale.x = -1.0
-		fish.node.rotation = (-heading).angle()
+		fish.node.rotation = (-seen).angle()
 	else:
-		fish.node.rotation = heading.angle()
+		fish.node.rotation = seen.angle()
 	_fish.append(fish)
 
 
@@ -300,14 +316,20 @@ func _tick_fish(delta: float) -> void:
 			_fish.erase(fish)
 			continue
 		var step := fish.velocity * delta
-		fish.node.global_position += step
 		fish.left -= step.length()
+		if fish.lane_rate != 0.0:
+			# 縱深也在移:牠腳下的地面跟著換,畫面上的位置多一點上下的位移(離地的高度不受影響)
+			var before := fish.ground
+			fish.ground = clampf(fish.ground + fish.lane_rate * delta, LANE_TOP, LANE_BOTTOM)
+			step.y += fish.ground - before
+		fish.node.global_position += step
 		var at := fish.node.global_position
-		if _rect_hits_opponent(at, FISH_SIZE):
+		# 只打得到牠那條線上的人
+		if _rect_hits_opponent(at, FISH_SIZE, fish.ground):
 			_land(_effective_move(fish.move))
 			_spawn_effect("spark", at, _bright(FISH_COLOR, 1.3), 0.8)
 			_remove_fish(fish, false)
-		elif fish.left <= 0.0 or at.y > _floor_y + 6.0 or at.x < stage_min_x - 80.0 or at.x > stage_max_x + 80.0:
+		elif fish.left <= 0.0 or at.y > fish.ground + 6.0 or at.x < stage_min_x - 80.0 or at.x > stage_max_x + 80.0:
 			_remove_fish(fish, true)
 
 
@@ -334,10 +356,11 @@ func _start_worm() -> void:
 	_start_cast(WORM_CAST, WORM_RELEASE, _release_worm)
 
 
-## 蠕蟲從腳前的地面竄出來,往前上方撲過去。
+## 蠕蟲從腳前的地面(自己站的這條線)竄出來,往前上方撲過去。
 func _release_worm() -> void:
 	_worm_dir = facing
-	_worm_at = Vector2(clampf(global_position.x + facing * WORM_AHEAD, arena_min_x, arena_max_x), _floor_y)
+	_worm_ground = ground_y
+	_worm_at = Vector2(clampf(global_position.x + facing * WORM_AHEAD, arena_min_x, arena_max_x), _worm_ground)
 	_worm_time = WORM_DELAY
 	var worm := _spawn_sheet_effect(FX_DIR, "worm", _worm_at)
 	if worm != null:
@@ -363,7 +386,7 @@ func _tick_worm(delta: float) -> void:
 	if _worm_time > 0.0:
 		return
 	_worm_pending = false
-	if _rect_hits_opponent(_worm_center(), WORM_SIZE) and _land(_worm_move):
+	if _rect_hits_opponent(_worm_center(), WORM_SIZE, _worm_ground, WORM_LANE) and _land(_worm_move):
 		opponent.bleed(WORM_BLEED, BLEED_RATE)
 		screen_shake.emit(9.0)
 
@@ -431,7 +454,7 @@ func _tick_ride_time(delta: float) -> void:
 	_ray_time -= delta
 	_ray_fire = maxf(_ray_fire - delta, 0.0)
 	if state != State.CAST:
-		_ray_rise = maxf(_ray_rise - delta, 0.0)  # 結印的動作收完才開始升
+		_ray_rise = maxf(_ray_rise - delta, 0.0)  # 結印的動作收完才開始算
 	if _ray_time <= 0.0 or state in [State.LAUNCHED, State.DOWN, State.KO, State.STUNNED, State.SCRIPTED]:
 		_end_ride(true)
 		return
@@ -491,35 +514,46 @@ func _tick_air() -> void:
 		super()
 
 
-## 騎在魟魚上:跳 = 往上、防禦 = 往下、左右 = 左右,不按就停在半空;普通攻擊是朝對手射飛魚。
+## 騎在魟魚上:搖桿左右 = 左右飛、上下 = 往裡往外(縱深,和走路一樣);高度是自動的,升到 RAY_HOVER 就停在那裡。
+## 普通攻擊是朝對手射飛魚;再按一次跳就從魟魚上下來。
 func _tick_ride() -> void:
 	_face_opponent()
-	var climb := float(_held("down")) - float(_held("jump") or _held("up"))
-	if _ray_rise > 0.0 and climb == 0.0:
-		climb = -1.0
-	if climb < 0.0 and global_position.y <= _floor_y - RAY_CEILING:
-		climb = 0.0
-	velocity = Vector2(_axis() * RAY_SPEED * _slow_factor(), climb * RAY_CLIMB)
+	if _ray_rise <= 0.0 and _pressed("jump"):
+		# 解除:魟魚留在原地散掉,人自己落下去(落地前和平常跳在半空一樣)
+		_buffer.clear()
+		_end_ride(true)
+		velocity.y = 0.0
+		_set_state(State.JUMP)
+		return
+	var move := _move_input()
+	var lift := RAY_HOVER - height()
+	velocity = Vector2(move.x * RAY_SPEED * _slow_factor(), -clampf(lift / _tick_delta, -RAY_CLIMB, RAY_CLIMB))
+	lane_step(move.y * LANE_SPEED * RAY_SPEED / MOVE_SPEED * _slow_factor() * _tick_delta)
 	if (_held("attack") or _pressed("attack")) and _ray_fire <= 0.0:
 		_ray_fire = RAY_FIRE
 		_shoot_fish(Vector2(facing * 36.0, -66.0))
 		Sfx.play("swing")
-	# 其他按鍵(招式、衝刺…)騎著的時候都沒有作用,也不留到下來之後
+	# 其他按鍵(招式…)騎著的時候都沒有作用,也不留到下來之後
 	_buffer.clear()
-	var wanted := State.IDLE if is_on_floor() else State.JUMP
+	var wanted := State.IDLE if on_ground() else State.JUMP
 	if state != wanted:
 		_set_state(wanted)
 
 
-## 朝對手現在的位置射一隻飛魚。
+## 朝對手現在的位置射一隻飛魚:左右、高低、縱深都對著他現在在的地方(在畫面上就是直直朝他飛過去)。
+## 他之後走開(左右、往裡往外都行)就落空。
 func _shoot_fish(offset: Vector2) -> void:
 	var from := global_position + offset
 	var heading := Vector2(facing, 0)
+	var lane_rate := 0.0
 	if opponent != null:
-		var aim := opponent.global_position + CHEST - from
+		# 高低照「離各自地面的高度」瞄準;縱深差另外算:飛到他那裡的時候,剛好也移到他那條線上
+		var depth := opponent.ground_y - ground_y
+		var aim := opponent.global_position + CHEST - from - Vector2(0, depth)
 		if aim.length() > 1.0:
 			heading = aim.normalized()
-	_spawn_fish(from, heading, RAY_FISH_SPEED, RAY_FISH_REACH, _ray_fish_move)
+			lane_rate = depth / maxf(aim.length() / RAY_FISH_SPEED, 0.05)
+	_spawn_fish(from, heading, RAY_FISH_SPEED, RAY_FISH_REACH, _ray_fish_move, lane_rate)
 
 
 ## 騎著魟魚時,站、走、跳都是同一個站在魟魚背上的姿勢。
@@ -579,7 +613,7 @@ func _tick_dragon(delta: float) -> void:
 				_dragon = Dragon.DIVE
 				_dragon_time = 0.0
 				_dragon_from = _dragon_at
-				_dragon_to = Vector2(clampf(_dragon_at.x + _dragon_dir * DRAGON_DIVE_BY, arena_min_x, arena_max_x), _floor_y - 26.0)
+				_dragon_to = Vector2(clampf(_dragon_at.x + _dragon_dir * DRAGON_DIVE_BY, arena_min_x, arena_max_x), _dragon_ground - 26.0)
 				Sfx.play("swing")
 		Dragon.DIVE:
 			_dragon_time += delta
@@ -593,7 +627,9 @@ func _launch_dragon() -> void:
 	_dragon = Dragon.RUSH
 	_dragon_travel = 0.0
 	_dragon_heading = Vector2(_dragon_dir, 0)
-	_dragon_at = Vector2(global_position.x - _dragon_dir * 90.0, _floor_y + DRAGON_HEIGHT)
+	# 龍沿著放出來那一刻自己站的這條線衝出去
+	_dragon_ground = ground_y
+	_dragon_at = Vector2(global_position.x - _dragon_dir * 90.0, _dragon_ground + DRAGON_HEIGHT)
 	_dragon_node = _sheet_prop(FX_DIR, "dragon", Vector2(320, 64), Color(RAINBOW_COLOR, 0.85))
 	_dragon_node.z_index = 2
 	_place_dragon(1.0)
@@ -605,12 +641,16 @@ func _tick_dragon_rush(delta: float) -> void:
 	var step := DRAGON_SPEED * delta
 	_dragon_at.x += _dragon_dir * step
 	_dragon_travel += step
+	# 衝的途中慢慢往對手那條線偏過去(偏得比人走得慢:往裡或往外走開就躲得掉)
+	if opponent != null:
+		_dragon_ground = move_toward(_dragon_ground, clampf(opponent.ground_y, LANE_TOP, LANE_BOTTOM), DRAGON_TRACK * delta)
+		_dragon_at.y = _dragon_ground + DRAGON_HEIGHT
 	_place_dragon(1.0)
-	if _rect_hits_opponent(_dragon_at + Vector2(_dragon_dir * DRAGON_SNOUT, 0.0), DRAGON_HEAD):
+	if _rect_hits_opponent(_dragon_at + Vector2(_dragon_dir * DRAGON_SNOUT, 0.0), DRAGON_HEAD, _dragon_ground, DRAGON_LANE):
 		if _land(_dragon_first_move) and opponent.state != State.KO and not opponent.is_invulnerable():
 			_grab_victim()
 		else:
-			_leave_dragon()  # 被擋住(或這一口就打倒了):咬不住人
+			_leave_dragon()  # 這一口沒咬實(被無下限這類效果擋下,或這一口就打倒了):咬不住人
 	elif _dragon_travel >= DRAGON_RANGE or _dragon_at.x < stage_min_x - 40.0 or _dragon_at.x > stage_max_x + 40.0:
 		_leave_dragon()
 
@@ -618,6 +658,10 @@ func _tick_dragon_rush(delta: float) -> void:
 ## 咬住了:對手進入演出狀態,之後的位置都跟著龍的嘴。
 func _grab_victim() -> void:
 	_dragon_victim = opponent
+	# 之後整段演出都在他腳下那條線上(拖上半空、砸回他自己的地面):放開之後他不會掉到別條線上
+	_dragon_ground = clampf(_dragon_victim.ground_y, LANE_TOP, LANE_BOTTOM)
+	_dragon_victim.adopt_ground(_dragon_ground)
+	_dragon_at.y = _dragon_ground + DRAGON_HEIGHT
 	_dragon_victim.begin_scripted()
 	_dragon_victim.scripted_pose("hit", -1, -_dragon_dir)
 	_dragon = Dragon.BITE
@@ -673,20 +717,20 @@ func _carry_victim() -> void:
 	if not _victim_held():
 		return
 	var jaw := _dragon_at + _dragon_heading * DRAGON_JAW + Vector2(0, 58.0)
-	_dragon_victim.global_position = Vector2(clampf(jaw.x, arena_min_x, arena_max_x), minf(jaw.y, _floor_y))
+	_dragon_victim.global_position = Vector2(clampf(jaw.x, arena_min_x, arena_max_x), minf(jaw.y, _dragon_ground))
 	_dragon_victim.velocity = Vector2.ZERO
 
 
-## 俯衝到底:把人砸在地上。
+## 俯衝到底:把人砸在他自己腳下的地面上。
 func _slam_dragon() -> void:
-	var ground := Vector2(_dragon_at.x, _floor_y)
+	var ground := Vector2(_dragon_at.x, _dragon_ground)
 	_spawn_effect("blast", ground + Vector2(0, -30), _bright(RAINBOW_COLOR, 1.2), 1.0)
 	_spawn_dust(ground, 14, 1.6)
 	screen_shake.emit(24.0)
 	Sfx.play("wall_crash")
 	if _victim_held():
 		var victim := _dragon_victim
-		victim.global_position = Vector2(clampf(ground.x + _dragon_dir * 30.0, arena_min_x, arena_max_x), _floor_y)
+		victim.global_position = Vector2(clampf(ground.x + _dragon_dir * 30.0, arena_min_x, arena_max_x), _dragon_ground)
 		victim.scripted_impact(-_dragon_dir, true)
 		if not victim.scripted_damage(DRAGON_SLAM, self, true):
 			victim.end_scripted_launched(Vector2(_dragon_dir * DRAGON_BOUNCE.x, DRAGON_BOUNCE.y))
@@ -752,6 +796,21 @@ func ai_skill_range() -> float:
 	return WORM_AHEAD + WORM_OFFSET.x + WORM_SIZE.x / 2.0 - 30.0
 
 
+## 蠕蟲打一片範圍,縱深上不用對得很準(留一點餘裕)。
+func ai_skill_lane() -> float:
+	return WORM_LANE - 10.0
+
+
+## 魟魚是騎上去的,不用打到人。
+func ai_skill2_lane() -> float:
+	return INF
+
+
+## 虹龍沿著自己這條線衝:對齊了才放。
+func ai_super_lane() -> float:
+	return LANE_REACH
+
+
 ## 魟魚:氣和咒靈都夠就可以騎,距離不限。
 func ai_skill2_ready() -> bool:
 	return _stock >= 1 and not _riding and energy >= RAY_COST and opponent != null
@@ -759,6 +818,11 @@ func ai_skill2_ready() -> bool:
 
 func ai_skill2_range() -> float:
 	return 900.0
+
+
+## 騎著魟魚:電腦改用飛行的那一套操作(保持距離、對齊縱深、射飛魚)。時間到自己會下來,不用提早解除。
+func ai_flying() -> bool:
+	return _riding
 
 
 ## 騎著魟魚:一直射飛魚。
@@ -770,7 +834,7 @@ func ai_wants_attack() -> bool:
 func ai_wants_super() -> bool:
 	if energy < DRAGON_COST or _stock < 1 or _dragon != Dragon.NONE or _riding or opponent == null:
 		return false
-	return absf(opponent.global_position.x - global_position.x) <= DRAGON_RANGE * 0.75 and opponent.global_position.y >= _floor_y - 90.0
+	return absf(opponent.global_position.x - global_position.x) <= DRAGON_RANGE * 0.75 and opponent.height() <= 90.0
 
 
 func ai_super_is_safe() -> bool:

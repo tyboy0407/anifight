@@ -2,26 +2,31 @@ class_name JiraiyaFighter
 extends Fighter
 ## 以自來也為藍本的角色。氣量上限 5 格(在 jiraiya.tscn 設定 max_energy = 500)。
 ##
-## 仙人能量(血條下方的計量條):只有按住大招(下 + special)才會累積;整場對戰延續。
-##   還沒滿的時候按住大招:站在原地結印集氣,從零到滿要 6 秒;放開就停,被打到會中斷(已經集的留著)。
+## 仙人能量(血條下方的計量條):只有按住大招(super)才會累積;整場對戰延續。
+##   還沒滿的時候按住大招:站在原地結印集氣(上下左右都不能走),從零到滿要 6 秒;放開就停,
+##   被打到會中斷(已經集的留著)。
 ##   滿了之後放大招(3 格氣)進入仙人模式,持續 40 秒(回合結束也會解除,不會帶到下一回合):
 ##   持續回氣,移動速度、攻擊力、跳躍力 +20%,普攻與三招都換成仙人模式的版本。
 ##   時間到了仙人能量歸零,重新集。
 ## 仙人模式中破壁:追擊的最後一下換成蛤蟆文太補上一刀,傷害更高(見 wall_break.gd 的 ASSIST)。
 ##
+## 場地有縱深(見 fighter.gd 的「縱深」):招式只分左右,和對手的縱深差在招式打得到的範圍內才會中。
+## 沒特別寫的都是 LANE_REACH;範圍大的招式寬一點(見下面各招的 *_LANE)。
+##
 ## 一般:
-##   普攻(按六下):手掌推三下;踩對手的頭跳到背後;一腳踢遠再用頭髮勾回身前;一拳揍飛。
+##   普攻(按六下):手掌推三下;踩對手的頭跳到背後;一腳踢遠再用頭髮勾回身前(連縱深一起拉過來);一拳揍飛。
 ##   螺旋丸(skill,1 格):手上凝出螺旋丸往前衝,打中擊飛。點一下馬上衝;按住就邊走邊凝聚
-##     (只能左右走,不能跳、不能出別的招),最多 3 秒,凝聚越久傷害越高、往前推得越遠(滿了是 2 倍)。
-##   毛蝟(上 + skill,2 格):用頭髮把自己包起來 2 秒,期間什麼都打不到他,尖刺會刺中身邊的人。
-##   仙人模式(下 + special,3 格,仙人能量要滿)。
+##     (上下左右都能走,不能跳、不能出別的招),最多 3 秒,凝聚越久傷害越高、往前推得越遠(滿了是 2 倍)。
+##     衝出去之後只走自己那一條縱深,不會跟著對手轉彎:對手往裡或往外走開就躲得掉。
+##   毛蝟(skill2,2 格):用頭髮把自己包起來 2 秒,期間什麼都打不到他,尖刺會刺中身邊的人。
+##   仙人模式(super,3 格,仙人能量要滿)。
 ## 仙人模式:
 ##   普攻(按六下):手掌推兩下;肩上的蛤蟆吐舌頭兩下;一腳往上踢;跳到對手上方踹回地面,落地一踩把人震飛。
-##   大玉螺旋丸(skill,1 格):跳起來往斜下方砸,打中的人陷進地面 1 秒不能動。
-##   蛤蟆油炎彈(上 + skill,2 格):第一下蛤蟆往前方地上吐油(踩到會緩速);3 秒內再按一次吐火點燃,
-##     火燒 4 秒,在火裡的人會【燒傷】(每秒 30 點,離開後再燒 5 秒)。
-##   仙法・超大玉螺旋丸(下 + special,4 格):凝聚 0.5 秒後閃到對手背後,連續輾壓再擊飛;
-##     擋不住,被打中的人到招式結束前都不能脫出,而且不看累積次數、一定破壁。
+##   大玉螺旋丸(skill,1 格):跳起來往斜下方砸(砸在自己那一條縱深上),打中的人陷進地面 1 秒不能動。
+##   蛤蟆油炎彈(skill2,2 格):第一下蛤蟆往前方地上吐油(留在吐的那一條縱深上,踩到會緩速);3 秒內再按一次
+##     吐火點燃(站在哪裡都點得著),火燒 4 秒,在火裡的人會【燒傷】(每秒 30 點,離開後再燒 5 秒)。
+##   仙法・超大玉螺旋丸(super,4 格):凝聚 0.5 秒後閃到對手背後(不管對手站在哪一條縱深),連續輾壓再擊飛;
+##     被打中的人到招式結束前都不能脫出,而且不看累積次數、一定破壁。
 
 const FX_DIR := "res://assets/jiraiya_fx"
 const NARUTO_FX := "res://assets/naruto_fx"
@@ -55,12 +60,13 @@ const KICK_AT := 0.08
 const PULL_AT := 0.26
 const PULL_TIME := 0.2
 const PULL_REACH := 640.0
-const PULL_TO := Vector2(86, -30)
+const PULL_TO := Vector2(86, -30)       # 拉回來落在身前哪裡(y 是離地多高,負的是往上)
 # 仙人普攻:跳到上方踹下來、落地震飛
 const RISE_AT := 0.10
 const SPIKE_AT := 0.22
 const QUAKE_LATEST := 0.46
 const QUAKE_SIZE := Vector2(360, 150)
+const QUAKE_LANE := 50.0                # 落地的震波在縱深上打得到多遠(一圈震波,比拳腳寬)
 # 螺旋丸
 const BALL_COST := 100
 const BALL_COOLDOWN := 3.0
@@ -77,6 +83,7 @@ const BALL_HAND := Vector2(54, -64)
 const DUNK_RISE := 0.28
 const DUNK_MAX := 0.9
 const DUNK_SIZE := Vector2(300, 180)
+const DUNK_LANE := 50.0                 # 砸在地上炸開的那一團在縱深上打得到多遠
 const DUNK_PIN := 1.0
 const DUNK_END := 0.3
 # 毛蝟
@@ -84,12 +91,15 @@ const NEEDLE_COST := 200
 const NEEDLE_TIME := 2.0
 const NEEDLE_TICK := 0.4
 const NEEDLE_SIZE := Vector2(230, 180)
+const NEEDLE_LANE := 45.0               # 尖刺往四面八方伸:縱深上也比拳腳刺得遠一點
 # 蛤蟆油炎彈(仙人)
 const OIL_COST := 200
 const OIL_CAST := 0.45
 const OIL_RELEASE := 0.25
 const OIL_NEAR := 50.0                  # 油從身前多遠開始
 const OIL_LENGTH := 420.0
+const OIL_LANE := 45.0                  # 那一攤油(與火)在縱深上有多寬:離油所在的縱深這麼遠以內都算踩到
+const OIL_HEIGHT := 70.0                # 離地這麼高以內才算在油(火)裡,跳起來就碰不到
 const OIL_WINDOW := 3.0                 # 吐完油之後幾秒內可以點火
 const OIL_SLOW := 0.7
 const IGNITE_CAST := 0.5
@@ -106,6 +116,7 @@ const BIG_BEHIND := 96.0
 const BIG_TICK := 0.12
 const BIG_TICKS := 5
 const BIG_SIZE := Vector2(250, 210)
+const BIG_LANE := 60.0                  # 超大玉在縱深上輾得到多遠(閃到背後的那一刻已經站到對手那一條線上)
 const BIG_END := 0.4
 const BIG_ESCAPE_LOCK := 0.35           # 最後一下打完之後,還有多久不能脫出(這時已經被打飛去撞牆了)
 const BIG_HAND := Vector2(74, -84)
@@ -116,6 +127,7 @@ const AI_BALL_RANGE := 760.0            # 更遠就不放螺旋丸了(邊走邊�
 const AI_BALL_MARGIN := 70.0            # 打得到的距離扣掉這麼多才放開,免得差一點點
 const AI_BALL_CLOSE := 190.0            # 對手貼到這麼近:不等了,馬上推出去
 const AI_BALL_KEEP := 380.0             # 還沒凝聚夠的時候,和對手至少保持這麼遠
+const AI_OIL_LAST := 0.7                # 油剩這麼久就要乾了:沒人踩也先點火
 
 enum Big { NONE, GATHER, GRIND }
 
@@ -147,6 +159,7 @@ var _step_a := false             # 自己算判定的那幾下:第一段、第�
 var _step_b := false
 var _step_c := false
 var _step_hit := false
+var _pull_time := 0.0            # 頭髮正把人拉回來:還要拉多久(這段時間把對手的縱深也拉到自己這一條)
 var _tongue_node: ColorRect
 
 var _ball_move: AttackData
@@ -172,7 +185,7 @@ var _fire_tick := 0.0
 var _fire_touched := false
 var _oil_from := 0.0             # 油的兩端(場景座標)
 var _oil_to := 0.0
-var _oil_y := 0.0
+var _oil_ground := 0.0           # 油在哪一條縱深上(吐出來那一刻自己腳下的 ground_y);之後人走開了油還是留在那裡
 var _oil_node: Node2D
 var _flame_hit: AttackData
 
@@ -182,7 +195,6 @@ var _big_count := 0
 var _grind_hit: AttackData
 var _big_final: AttackData
 
-var _floor_y := 0.0
 var _status_label: Label
 
 
@@ -191,7 +203,6 @@ func _ready() -> void:
 	_preload_sheet(FX_DIR)
 	_preload_sheet(NARUTO_FX)
 	_preload_sheet(SASUKE_FX)
-	_floor_y = global_position.y
 	_base_damage = damage_scale
 	if _has_sprite:
 		_normal_frames = _sprite.sprite_frames
@@ -245,11 +256,9 @@ func _build_moves() -> void:
 	_flame_hit.builds_energy = false
 	_grind_hit = AttackData.make(45, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, 0.4, false, 0.0)
 	_grind_hit.builds_energy = false
-	_grind_hit.unblockable = true
 	_grind_hit.ignores_combo_limit = true
 	_big_final = AttackData.make(140, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(900, -420), 0.0, true, 0.0)
 	_big_final.builds_energy = false
-	_big_final.unblockable = true
 	_big_final.ignores_combo_limit = true
 
 
@@ -282,7 +291,6 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 		_end_sage()  # 仙人模式不會帶到下一回合
 	_ball_cooldown = 0.0
 	_regen_bank = 0.0
-	_floor_y = spawn_position.y
 	super(spawn_position, spawn_facing)
 	_sage_shown = -1
 	_emit_sage()
@@ -296,6 +304,7 @@ func _clear_moves() -> void:
 	_free_ball()
 	_ball_charging = false
 	_sage_charging = false
+	_pull_time = 0.0
 	_free_tongue()
 	_dunking = false
 	_end_needle()
@@ -305,13 +314,12 @@ func _clear_moves() -> void:
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
 	if input_enabled:
 		_ball_cooldown = maxf(_ball_cooldown - delta, 0.0)
 	_tick_sage(delta)
 	_tick_sage_charge(delta)
 	_tick_chain()
+	_tick_pull(delta)
 	if _ball_charging and state != State.CAST:
 		# 凝聚到一半被打斷:這一顆散掉,照樣進冷卻
 		_ball_charging = false
@@ -374,10 +382,10 @@ func sage_charging() -> bool:
 
 
 func _super_held() -> bool:
-	return _held("super") or (direction_combos and _held("special") and _held("down"))
+	return _held("super")
 
 
-## 按住大招:站在原地結印,開始集仙人能量。
+## 按住大招:站在原地結印,開始集仙人能量。結印是施法狀態:上下左右都不會走(方向鍵按著也一樣)。
 func _start_sage_charge() -> void:
 	_sage_charging = true
 	_sage_aura = 0.0
@@ -521,17 +529,9 @@ func _try_character_actions() -> bool:
 		_start_sage_charge()
 		skill_uses -= 1
 		return true
-	if _super_pressed() and energy < super_cost():
-		# 放不出來(氣不夠):把這一下按鍵丟掉,免得被當成通用大招
-		_buffer.erase("special")
-		_buffer.erase("super")
-		return false
-	if _skill2_pressed():
-		if _start_skill2():
-			return true
-		_buffer.erase("skill")
-		_buffer.erase("skill2")
-		return false
+	# 大招放不出來(氣不夠、仙人能量沒滿)的話不會變成別的招:大招、招式二、通用重擊現在各有各的按鍵
+	if _skill2_pressed() and _start_skill2():
+		return true
 	if _skill1_pressed():
 		if _sage:
 			if not _dunking and _spend_energy(BALL_COST):
@@ -669,9 +669,24 @@ func _pull_back() -> void:
 	foe.take_hit(_hair_hit, self)
 	if foe.state != State.LAUNCHED:
 		return
-	# 算好速度,讓人剛好在最後一拳揮出去的時候落到身前
-	var target := Vector2(clampf(global_position.x + facing * PULL_TO.x, arena_min_x, arena_max_x), _floor_y + PULL_TO.y)
+	# 算好速度,讓人剛好在最後一拳揮出去的時候落到身前。高低用對手自己腳下的地面算(離地 -PULL_TO.y);
+	# 縱深另外在 _tick_pull 慢慢拉到自己這一條,兩邊一起動,所以落點的高度不受影響
+	var target := Vector2(clampf(global_position.x + facing * PULL_TO.x, arena_min_x, arena_max_x), foe.ground_y + PULL_TO.y)
 	foe.velocity = (target - foe.global_position) / PULL_TIME - Vector2(0, GRAVITY * PULL_TIME * 0.5)
+	_pull_time = PULL_TIME
+
+
+## 頭髮把人拉回來的這段時間:連縱深一起拉到自己這一條線上(踢中的時候最多差 LANE_REACH,剛好拉得完),
+## 最後一拳才不會因為差了一點縱深而揮空。
+func _tick_pull(delta: float) -> void:
+	if _pull_time <= 0.0:
+		return
+	_pull_time -= delta
+	var foe := opponent
+	if foe == null or foe.state != State.LAUNCHED:
+		_pull_time = 0.0
+		return
+	foe.lane_toward(ground_y, LANE_REACH / PULL_TIME * delta)
 
 
 ## 仙人普攻的第三、四下:肩上的蛤蟆吐舌頭(判定走攻擊框,這裡只畫舌頭)。
@@ -700,11 +715,13 @@ func _tick_slam() -> void:
 	var foe := opponent
 	if not _step_a and _state_time >= RISE_AT:
 		_step_a = true
-		# 對手被踢到半空的話,跳到他正上方;不然就原地跳起來
-		if foe != null and foe.state == State.LAUNCHED and not foe.is_invulnerable() and absf(foe.global_position.x - global_position.x) <= 300.0:
-			global_position = Vector2(clampf(foe.global_position.x - facing * 8.0, arena_min_x, arena_max_x), minf(foe.global_position.y - 96.0, _floor_y - 150.0))
+		# 對手被踢到半空的話,跳到他正上方(站到他那一條縱深上;差太多就是上一腳沒踢中的人,不追);不然就原地跳起來
+		if foe != null and foe.state == State.LAUNCHED and not foe.is_invulnerable() and lane_hits(foe) \
+				and absf(foe.global_position.x - global_position.x) <= 300.0:
+			join_lane(foe)
+			global_position = Vector2(clampf(foe.global_position.x - facing * 8.0, arena_min_x, arena_max_x), ground_y - maxf(foe.height() + 96.0, 150.0))
 		else:
-			global_position.y = _floor_y - 190.0
+			global_position.y = ground_y - 190.0
 		_attack_anim = "dive"
 		_spawn_effect("swish", global_position, Color.WHITE, 1.0, facing < 0, 0.0, true)
 	if _step_a and not _step_b:
@@ -715,14 +732,14 @@ func _tick_slam() -> void:
 				if _strike(_spike_hit):
 					_mark_hit()
 			velocity = Vector2(0, 2400.0)
-	if _step_b and not _step_c and (is_on_floor() or _state_time >= QUAKE_LATEST):
+	if _step_b and not _step_c and (on_ground() or _state_time >= QUAKE_LATEST):
 		_step_c = true
 		velocity = Vector2.ZERO
 		_spawn_effect("blast", global_position + Vector2(0, -20), _bright(SAGE_COLOR, 1.2), 0.9)
 		_spawn_dust(global_position, 12, 1.5)
 		Sfx.play("wall_crash")
 		screen_shake.emit(14.0)
-		if _rect_hits_opponent(global_position + Vector2(0, -QUAKE_SIZE.y / 2.0), QUAKE_SIZE):
+		if _rect_hits_opponent(global_position + Vector2(0, -QUAKE_SIZE.y / 2.0), QUAKE_SIZE, NAN, QUAKE_LANE):
 			if _strike(_quake_hit):
 				_mark_hit()
 
@@ -757,16 +774,18 @@ func ball_reach() -> float:
 	return lunge * lunge / (2.0 * GROUND_FRICTION) + BALL_REACH
 
 
-## 凝聚螺旋丸的時候:只能左右走,不能跳、不能防禦、不能出別的招。
+## 凝聚螺旋丸的時候:可以走(左右和縱深都行,速度和平常一樣),不能跳、不能出別的招。
+## 衝出去之後就只走那一條縱深了,所以要在這裡先對齊對手。
 func _tick_cast(delta: float) -> void:
 	if not _ball_charging:
 		super(delta)
 		return
 	_face_opponent()
 	_ball_charge += delta
-	var axis := _axis()
-	velocity.x = axis * move_speed() * _slow_factor()
-	_cast_anim = "walk" if axis != 0.0 else "rasengan_charge"
+	var move := _move_input()
+	velocity.x = move.x * move_speed() * _slow_factor()
+	lane_step(move.y * lane_speed() * _slow_factor() * delta)
+	_cast_anim = "walk" if move != Vector2.ZERO else "rasengan_charge"
 	if _ball_charge >= BALL_CHARGE_MAX or not _held("skill"):
 		_release_ball()
 
@@ -799,8 +818,8 @@ func _tick_ball() -> void:
 		if _has_sprite:
 			_sprite.speed_scale = 1.0  # 走路的動作照原本的速度播
 	var hand := BIG_HAND if _big != Big.NONE else BALL_HAND
-	if state == State.ATTACK and opponent != null:
-		# 衝到對手面前就停下來,不然會整個人穿過去
+	if state == State.ATTACK and opponent != null and lane_hits(opponent):
+		# 衝到對手面前就停下來,不然會整個人穿過去(對手不在這一條縱深上就是被躲開了,照樣衝過頭)
 		var ahead := (opponent.global_position.x - global_position.x) * facing
 		if ahead >= 0.0 and ahead <= hand.x + 30.0:
 			velocity.x = 0.0
@@ -828,7 +847,8 @@ func _start_dunk() -> void:
 	velocity = Vector2(facing * 220.0, -620.0)
 
 
-## 先跳起來,再往斜下方砸;落地的那一刻判定。
+## 先跳起來,再往斜下方砸;落地的那一刻判定。整段都在起跳時的那一條縱深上(不會跟著對手轉),
+## 炸開的範圍在縱深上比拳腳寬(DUNK_LANE)。
 func _tick_dunk(delta: float) -> void:
 	if not _dunking:
 		return
@@ -843,7 +863,7 @@ func _tick_dunk(delta: float) -> void:
 		return
 	_cast_anim = "dive"
 	velocity = Vector2(facing * 640.0, 980.0)
-	if is_on_floor() or _dunk_time >= DUNK_MAX:
+	if on_ground() or _dunk_time >= DUNK_MAX:
 		_dunk_landed = true
 		velocity = Vector2.ZERO
 		var center := global_position + Vector2(facing * 70.0, -DUNK_SIZE.y / 2.0)
@@ -851,7 +871,7 @@ func _tick_dunk(delta: float) -> void:
 		_spawn_dust(global_position + Vector2(facing * 70.0, 0.0), 12, 1.6)
 		Sfx.play("rasengan_burst")
 		screen_shake.emit(16.0)
-		if _rect_hits_opponent(center, DUNK_SIZE) and _strike(_dunk_hit):
+		if _rect_hits_opponent(center, DUNK_SIZE, NAN, DUNK_LANE) and _strike(_dunk_hit):
 			opponent.pin(DUNK_PIN, 22.0)  # 整個人被砸進地面
 		_cast_duration = _state_time + DUNK_END
 		_dunking = false
@@ -897,7 +917,7 @@ func _tick_needle(delta: float) -> void:
 	_needle_tick -= delta
 	if _needle_tick <= 0.0:
 		_needle_tick = NEEDLE_TICK
-		if _rect_hits_opponent(global_position + Vector2(0, -NEEDLE_SIZE.y / 2.0), NEEDLE_SIZE):
+		if _rect_hits_opponent(global_position + Vector2(0, -NEEDLE_SIZE.y / 2.0), NEEDLE_SIZE, NAN, NEEDLE_LANE):
 			_strike(_needle_hit)
 	if _needle_time <= 0.0:
 		_end_needle()
@@ -948,18 +968,18 @@ func _start_oil() -> void:
 	_start_cast(OIL_CAST, OIL_RELEASE, _release_oil)
 
 
-## 肩上的蛤蟆把油吐在前方的地上。
+## 肩上的蛤蟆把油吐在前方的地上:油留在吐的那一刻自己站的那一條縱深上。
 func _release_oil() -> void:
 	_clear_oil()
 	var near := global_position.x + facing * OIL_NEAR
 	var far := near + facing * OIL_LENGTH
 	_oil_from = minf(near, far)
 	_oil_to = maxf(near, far)
-	_oil_y = _floor_y
+	_oil_ground = ground_y
 	_oil_time = OIL_WINDOW
 	_fire_time = 0.0
 	_show_oil("oil")
-	Sfx.play("teleport")
+	Sfx.play("teleport")  # 只是借用這個音效當吐油的聲音
 
 
 func _show_oil(animation: String) -> void:
@@ -967,8 +987,9 @@ func _show_oil(animation: String) -> void:
 		_oil_node.queue_free()
 	_oil_node = _sheet_prop(FX_DIR, animation, Vector2(_oil_to - _oil_from, 12 if animation == "oil" else 60),
 			Color(0.5, 0.42, 0.12, 0.85) if animation == "oil" else Color(FIRE_COLOR, 0.8))
-	_oil_node.z_index = 0 if animation == "oil" else 2
-	_oil_node.global_position = Vector2((_oil_from + _oil_to) / 2.0, _oil_y)
+	# 油是貼在地上的一攤:畫在所有人腳下(影子 -3 的上面);火焰畫在最前面
+	_oil_node.z_index = -2 if animation == "oil" else 2
+	_oil_node.global_position = Vector2((_oil_from + _oil_to) / 2.0, _oil_ground)
 	var sprite := _oil_node.get_node_or_null("Sprite") as AnimatedSprite2D
 	if sprite != null:
 		sprite.scale.x *= (_oil_to - _oil_from) / (OIL_ART * sprite.scale.y)
@@ -980,15 +1001,16 @@ func _start_ignite() -> void:
 	_start_cast(IGNITE_CAST, IGNITE_RELEASE, _ignite_oil)
 
 
-## 吐火把地上的油點著。
+## 吐火把地上的油點著。人已經走到別的地方(別條縱深)也點得著:火球會飛到油那裡。
 func _ignite_oil() -> void:
 	if _oil_time <= 0.0:
 		return
 	var breath := _sheet_prop(SASUKE_FX, "fireball", Vector2(60, 60), FIRE_COLOR)
 	breath.scale = Vector2(facing, 1.0) * 0.6
 	breath.global_position = global_position + Vector2(facing * 56.0, -70.0)
+	var lands := Vector2(clampf(global_position.x + facing * (OIL_NEAR + OIL_LENGTH * 0.4), _oil_from, _oil_to), _oil_ground - 24.0)
 	var tween := breath.create_tween()
-	tween.tween_property(breath, "global_position", Vector2(global_position.x + facing * (OIL_NEAR + OIL_LENGTH * 0.4), _oil_y - 24.0), 0.18)
+	tween.tween_property(breath, "global_position", lands, 0.18)
 	tween.tween_callback(breath.queue_free)
 	_oil_time = 0.0
 	_fire_time = FIRE_TIME
@@ -998,18 +1020,21 @@ func _ignite_oil() -> void:
 	screen_shake.emit(6.0)
 
 
+## 對手是不是踩在油(火)裡:左右在油的範圍內、縱深離油那一條線不超過 OIL_LANE、而且沒有跳得太高。
+## 用的是油自己的縱深(_oil_ground),不是自來也現在站的地方。
 func _foe_on_oil() -> bool:
 	var foe := opponent
 	if foe == null or foe.state == State.KO:
 		return false
-	return foe.global_position.x >= _oil_from - 24.0 and foe.global_position.x <= _oil_to + 24.0 and foe.global_position.y >= _oil_y - 70.0
+	return foe.global_position.x >= _oil_from - 24.0 and foe.global_position.x <= _oil_to + 24.0 \
+			and foe.height() <= OIL_HEIGHT and lane_hits(foe, OIL_LANE, _oil_ground)
 
 
 func _tick_oil(delta: float) -> void:
 	if _oil_time > 0.0:
 		# 還沒點著的油:踩到會緩速;時間到沒點火就乾掉
 		_oil_time -= delta
-		if _foe_on_oil() and opponent.is_on_floor():
+		if _foe_on_oil() and opponent.on_ground():
 			opponent.slow(0.4, OIL_SLOW)
 		if _oil_time <= 0.0:
 			_clear_oil()
@@ -1020,8 +1045,10 @@ func _tick_oil(delta: float) -> void:
 	_fire_tick -= delta
 	if _fire_tick <= 0.0:
 		_fire_tick = FIRE_TICK
+		# 對手留在場上的東西(分身之類)站在火裡也會被燒掉:不管本人在不在火裡,每一跳都掃一次
+		if opponent != null:
+			opponent.swept_by(Vector2((_oil_from + _oil_to) / 2.0, _oil_ground - 40.0), Vector2(_oil_to - _oil_from, 80.0), _oil_ground, OIL_LANE)
 		if _foe_on_oil() and not opponent.is_invulnerable():
-			opponent.swept_by(Vector2((_oil_from + _oil_to) / 2.0, _oil_y - 40.0), Vector2(_oil_to - _oil_from, 80.0))
 			if not _fire_touched:
 				_fire_touched = true
 				_strike(_flame_hit)
@@ -1073,7 +1100,7 @@ func _tick_big(delta: float) -> void:
 		if is_instance_valid(_ball_node):
 			_ball_node.scale = Vector2.ONE * lerpf(0.3, 1.25, clampf(_big_time / BIG_GATHER, 0.0, 1.0))
 		if _big_time >= BIG_GATHER:
-			# 閃到對手背後
+			# 閃到對手背後:連縱深一起換到對手那一條(_move_behind_opponent 會 join_lane),所以走開躲不掉
 			_big = Big.GRIND
 			_big_time = 0.0
 			if opponent != null:
@@ -1090,7 +1117,7 @@ func _tick_big(delta: float) -> void:
 		var center := global_position + Vector2(facing * 76.0, -BIG_SIZE.y / 2.0 + 20.0)
 		_spawn_effect("blast", global_position + Vector2(facing * BIG_HAND.x, BIG_HAND.y), _bright(CHAKRA_COLOR, 1.3), 1.3 if last else 0.8)
 		screen_shake.emit(20.0 if last else 6.0)
-		if not _rect_hits_opponent(center, BIG_SIZE):
+		if not _rect_hits_opponent(center, BIG_SIZE, NAN, BIG_LANE):
 			continue
 		if _strike(_big_final if last else _grind_hit):
 			# 被打中的人到招式結束前都不能脫出
@@ -1113,13 +1140,13 @@ func ai_saving_energy() -> bool:
 
 ## 仙人能量還沒滿、對手又打不到自己(離得遠、被打飛、倒地):按住大招集氣。
 func ai_wants_gather() -> bool:
-	if not _can_charge_sage() or not is_on_floor() or _ball_charging:
+	if not _can_charge_sage() or not on_ground() or _ball_charging:
 		return false
 	if state == State.ATTACK:
 		# 普攻最後一下把人打飛了:可以取消收招直接集氣
 		return _combo_step == _ground_moves.size() - 1 and not _hit_targets.is_empty() and opponent != null \
 				and opponent.state == State.LAUNCHED
-	if not _sage_charging and state not in [State.IDLE, State.MOVE, State.GUARD]:
+	if not _sage_charging and state not in [State.IDLE, State.MOVE]:
 		return false
 	return _ai_opponent_cannot_interrupt(AI_GATHER_ROOM)
 
@@ -1129,7 +1156,8 @@ func ai_gathering() -> bool:
 
 
 ## 正邊走邊凝聚螺旋丸:凝聚到這一次想要的程度、而且打得到對手了就放開;
-## 對手貼上來了也馬上推出去。
+## 對手貼上來了也馬上推出去。衝出去只走自己那一條縱深,所以還沒對齊對手就先不放
+## (電腦凝聚的時候會順便走去對齊;一直對不上的話按滿 3 秒會自己推出去)。
 func ai_charging() -> bool:
 	return _ball_charging
 
@@ -1137,6 +1165,8 @@ func ai_charging() -> bool:
 func ai_charge_done() -> bool:
 	if opponent == null:
 		return true
+	if not lane_hits(opponent):
+		return false
 	var distance := absf(opponent.global_position.x - global_position.x)
 	if distance <= AI_BALL_CLOSE and not opponent.is_invulnerable():
 		return true
@@ -1162,9 +1192,40 @@ func _ai_save_chance() -> float:
 	return 0.25
 
 
-## 地上有油還沒點:趕快再按一次招式二點火。
+## 地上有油還沒點:對手踩進去了就再按一次招式二點火;一直沒人踩,快乾掉之前也點
+## (油只在它那一條縱深上,對手不在裡面的時候點了也燒不到人)。
 func ai_followup_skill2() -> bool:
-	return oil_ready()
+	return oil_ready() and (_foe_on_oil() or _oil_time <= AI_OIL_LAST)
+
+
+## 對手的電腦:火在燒的時候告訴它火在哪一條縱深、多寬,它會往裡或往外走出去。
+## (還沒點著的油不算:電腦不會預先繞開。)
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if _fire_time > 0.0:
+		hazards.append({"x": (_oil_from + _oil_to) / 2.0, "half_width": (_oil_to - _oil_from) / 2.0, "time": _fire_time,
+				"ground": _oil_ground, "reach": OIL_LANE})
+	return hazards
+
+
+## 招式在縱深上打得到多遠。螺旋丸:要按住凝聚的距離可以邊走邊對齊,從哪一條縱深開始都行;
+## 點一下就衝的距離要先對齊。大玉螺旋丸砸下來的範圍寬一點。
+func ai_skill_lane() -> float:
+	if _sage:
+		return DUNK_LANE
+	return INF if ai_skill_hold() > 0.0 else LANE_REACH
+
+
+## 毛蝟的尖刺比拳腳寬一點;蛤蟆油吐在自己這一條縱深上,點火則站在哪裡都行。
+func ai_skill2_lane() -> float:
+	if not _sage:
+		return NEEDLE_LANE
+	return INF if oil_ready() else OIL_LANE
+
+
+## 進仙人模式不用打到人;超大玉螺旋丸會閃到對手背後,不管他站在哪一條縱深。
+func ai_super_lane() -> float:
+	return INF
 
 
 ## 螺旋丸要衝得到人才放;大玉螺旋丸是跳起來往前砸。
@@ -1176,10 +1237,10 @@ func ai_skill_range() -> float:
 	return AI_BALL_RANGE if _ball_cooldown <= 0.0 and not _ball_charging else 0.0
 
 
-## 毛蝟:對手貼身的時候用來擋招;蛤蟆油:地上有油就點火,沒有就吐。
+## 毛蝟:對手貼身出招的時候包起來讓他打不到;蛤蟆油:地上有油就點火(時機見 ai_followup_skill2),沒有就吐。
 func ai_skill2_ready() -> bool:
 	if _sage:
-		return oil_ready() or (_oil_time <= 0.0 and _fire_time <= 0.0 and energy >= OIL_COST)
+		return ai_followup_skill2() or (_oil_time <= 0.0 and _fire_time <= 0.0 and energy >= OIL_COST)
 	return not ai_saving_energy() and _needle_time <= 0.0 and energy >= NEEDLE_COST and opponent != null \
 			and opponent.state == State.ATTACK
 

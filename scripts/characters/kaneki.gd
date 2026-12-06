@@ -10,9 +10,14 @@ extends Fighter
 ##   有四條尾巴時多出第五段:四條尾巴一起往前伸出去穿刺,把人打飛到場邊。
 ## 招式
 ##   跳擊(skill,1 格):往前撲過去;打中就短暫壓制對手,有幾條尾巴就追擊幾下,最後一下把人挑飛。
-##   尾殺(上 + skill,2 格):尾巴往身前大範圍橫掃,尾巴越多傷害越高。
-##   獵殺本能(下 + special,3 格):往前高速衝刺;抓到對手就瘋狂撕咬,把造成傷害的一半回復成自己的血量,
-##     咬完進入「亢奮」15 秒:移動速度與傷害提升 30%。
+##   尾殺(skill2,2 格):尾巴往身前大範圍橫掃,尾巴越多傷害越高。
+##   獵殺本能(super,3 格):往前高速衝刺;抓到對手就瘋狂撕咬,把造成傷害的一半回復成自己的血量,
+##     咬完進入「亢奮」15 秒:移動速度與傷害提升 30%(往裡、往外走也跟著變快)。
+## 縱深(場地有前後)
+##   普通攻擊、跳擊只打得到自己這條線附近的人(跳擊撲出去時會稍微往對手那邊偏)。
+##   尾殺是大範圍的橫掃,前後也掃得比較寬(SWEEP_LANE)。
+##   獵殺本能出手就定在那條線上直直衝:對手往裡或往外走開就抓不到;抓到的那一刻自己站到對手那條線上,
+##   咬的期間兩個人腳下是同一塊地面。
 
 const KAGUNE_COLOR := Color(0.9, 0.12, 0.16)
 const CHEST := Vector2(0, -60)
@@ -41,16 +46,20 @@ const LEAP_TAIL_INTERVAL := 0.13
 const LEAP_TAIL_DAMAGE := 40
 const LEAP_RECOVERY := 0.22
 const LEAP_RANGE := 330.0              # 大約撲得到多遠(電腦用)
+const LEAP_TRACK := 60.0               # 撲在半空時,每秒往對手的縱深偏這麼多(偏不了多少:對手走開就撲空)
+const LEAP_SETTLE := 240.0             # 撲中之後,落到對手那條線上的速度
 # 尾殺
 const SWEEP_COST := 200
 const SWEEP_DAMAGE := 150
 const SWEEP_DAMAGE_PER_TAIL := 50
+const SWEEP_LANE := 60.0               # 橫掃在縱深上掃得到多遠(比一般招式的 LANE_REACH 寬)
 # 獵殺本能
 const HUNT_START := 0.12
 const HUNT_DISTANCE := 540.0
 const HUNT_TIME := 0.20
 const HUNT_REACH := 66.0               # 身體前後這麼遠以內的對手算抓到
-const HUNT_HEIGHT := 110.0
+const HUNT_HEIGHT := 110.0             # 離地的高度差在這之內才抓得到(跳得夠高就躲得掉)
+const HUNT_LANE := LANE_REACH          # 縱深差在這之內才抓得到:衝出去就定在那條線上,不會轉彎
 const HUNT_GAP := 58.0                 # 撕咬時貼在對手面前多近
 const HUNT_DAMAGE := 80
 const BITE_COUNT := 6
@@ -95,8 +104,9 @@ var _hunt := Hunt.NONE
 var _hunt_time := 0.0
 var _hunt_from := 0.0
 var _hunt_to := 0.0
-var _hunt_hold := Vector2.ZERO
-var _victim_hold := Vector2.ZERO
+var _hunt_hold := Vector2.ZERO    # 撕咬期間自己被定住的位置
+var _hunt_ground := 0.0           # 撕咬期間雙方腳下的縱深(自己已經站到對手那條線上)
+var _victim_hold := Vector2.ZERO  # 撕咬期間對手被咬住的位置
 var _bites_left := 0
 var _hunt_move: AttackData
 var _bite_move: AttackData
@@ -137,7 +147,7 @@ func _build_moves() -> void:
 	_pierce_move.color = Color(KAGUNE_COLOR, 0.75)
 	_refresh_chain()
 
-	# 跳擊:撲過去的那一下可以防禦;壓制之後的尾巴擋不了
+	# 跳擊:撲過去的那一下要靠走開來躲;被壓制之後的尾巴躲不了
 	_leap_move = AttackData.make(LEAP_DAMAGE, 0.07, 0.39, 0.16, Vector2(46, -46), Vector2(96, 96), Vector2(120, 0), 0.40, false, LEAP_SPEED.x)
 	_leap_move.builds_energy = false
 	_leap_move.color = Color(KAGUNE_COLOR, 0.75)
@@ -149,19 +159,17 @@ func _build_moves() -> void:
 	_sweep_move.builds_energy = false
 	_sweep_move.color = Color(KAGUNE_COLOR, 0.75)
 
-	# 獵殺本能:衝過去抓人的那一下可以防禦;咬住之後擋不了,也不受連段上限限制
+	# 獵殺本能:衝過去抓人的那一下要靠走開(離開那條線)或跳開來躲;咬住之後逃不掉,也不受連段上限限制
 	_hunt_move = _technique(HUNT_DAMAGE, Vector2.ZERO, 0.40)
-	_hunt_move.unblockable = false
 	_bite_move = _technique(BITE_DAMAGE, Vector2.ZERO, 0.30)
 	_bite_move.ignores_combo_limit = true
 	_bite_end_move = _technique(BITE_FINAL_DAMAGE, Vector2(520, -480), 0.0, true)
 
 
-## 不經過攻擊框、由招式自己判定命中的攻擊。耗氣招式,打中不回氣;預設擋不了。
+## 不經過攻擊框、由招式自己判定命中的攻擊。耗氣招式,打中不回氣。
 func _technique(damage: int, knockback: Vector2, hitstun: float, launches: bool = false) -> AttackData:
 	var move := AttackData.make(damage, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, knockback, hitstun, launches, 0.0)
 	move.builds_energy = false
-	move.unblockable = true
 	return move
 
 
@@ -199,9 +207,6 @@ func _try_character_actions() -> bool:
 		if _spend_energy(SWEEP_COST):
 			_start_sweep()
 			return true
-		# 氣不夠:把這一下按鍵丟掉,免得放開「上」之後被當成招式一撲出去
-		_buffer.erase("skill")
-		_buffer.erase("skill2")
 		return false
 	if _skill1_pressed() and _spend_energy(LEAP_COST):
 		_start_leap()
@@ -265,6 +270,14 @@ func _foe_point() -> Vector2:
 	return Vector2(offset.x * facing, offset.y) + CHEST
 
 
+## 對手站得比自己裡面或外面多少(畫面上的上下;差在 reach 以內、這一下打得到才算,否則是 0)。
+## 尾巴伸出去的時候往他那條線偏這麼多,畫面上才是真的刺在他身上,而不是刺在他頭上或腳邊的空氣。
+func _lane_lean(reach: float = LANE_REACH) -> float:
+	if opponent == null or not lane_hits(opponent, reach):
+		return 0.0
+	return opponent.ground_y - ground_y
+
+
 # ---------- 亢奮 ----------
 
 func in_frenzy() -> bool:
@@ -308,7 +321,7 @@ func _tick_attack(delta: float) -> void:
 		if beat != _tail_beat and beat >= 0 and beat < _tail_hits:
 			_tail_beat = beat
 			_hit_targets.clear()
-			_tails.stab(beat, TAIL_REACH + Vector2(0, (beat % 2) * 22.0 - 11.0), 0.03)
+			_tails.stab(beat, TAIL_REACH + Vector2(0, (beat % 2) * 22.0 - 11.0 + _lane_lean()), 0.03)
 			Sfx.play("slash")
 	elif _move == _kick_move or _move == _kick_link_move:
 		# 踢完之後往後跳開
@@ -322,7 +335,12 @@ func _tick_attack(delta: float) -> void:
 		if _state_time < from or _state_time > until + 0.12:
 			_tails.sweep(-1.0)  # 還沒甩出去,或已經掃完收回背後
 		else:
-			_tails.sweep(clampf((_state_time - from) / (until - from), 0.0, 1.0))
+			# 對手站在裡面或外面一點(掃得到的範圍內):尾巴掃到身前時往他那條線偏過去
+			_tails.sweep(clampf((_state_time - from) / (until - from), 0.0, 1.0), _lane_lean(SWEEP_LANE))
+	elif _move == _leap_move:
+		# 撲出去之後就定在那條線上,只有判定還在的期間會稍微往對手的縱深偏:對手往裡或往外走開就撲空
+		if opponent != null and _state_time >= _move.startup and _state_time < _move.startup + _move.active:
+			lane_toward(opponent.ground_y, LEAP_TRACK * delta)
 	super(delta)
 	if _leap_hit and state == State.ATTACK and _move == _leap_move:
 		_begin_leap_tails()
@@ -332,12 +350,12 @@ func _show_slash() -> void:
 	if _move == _tail_move:
 		return  # 尾巴自己就是軌跡
 	if _move == _pierce_move:
-		_tails.stab_all(PIERCE_REACH, 0.12)
+		_tails.stab_all(PIERCE_REACH + Vector2(0, _lane_lean()), 0.12)
 		Sfx.play("slash")
 		return
 	if _move == _sweep_move:
-		# 一大片紅色的弧光
-		_spawn_effect("slash", global_position, _bright(KAGUNE_COLOR, 1.5), 1.35, facing < 0, 0.0, true)
+		# 一大片紅色的弧光(對手站在裡面或外面一點時,弧光往他那邊移一半,兩條線都蓋得到)
+		_spawn_effect("slash", global_position + Vector2(0, _lane_lean(SWEEP_LANE) * 0.5), _bright(KAGUNE_COLOR, 1.5), 1.35, facing < 0, 0.0, true)
 		Sfx.play("slash")
 		return
 	super()
@@ -349,11 +367,30 @@ func _check_hits() -> void:
 		return
 	if opponent != null:
 		_health_before_hit = opponent.health
+	if _move == _sweep_move:
+		_check_wide_hits(SWEEP_LANE)
+		return
 	super()
 
 
+## 和 Fighter._check_hits 一樣,只是縱深上打得比較寬(大範圍橫掃的尾殺用):
+## 攻擊框跟著對手的縱深上下移,縱深差在 lane_reach 以內的人才會中。
+func _check_wide_hits(lane_reach: float) -> void:
+	if opponent != null:
+		_hit_shape.position.y = _hit_base_y + clampf(opponent.ground_y - ground_y, -lane_reach, lane_reach)
+	for area in _hitbox.get_overlapping_areas():
+		var target := area.get_parent() as Fighter
+		if target == null or target == self or target == puppet_of or _hit_targets.has(target):
+			continue
+		if not lane_hits(target, lane_reach):
+			continue
+		_hit_targets.append(target)
+		target.take_hit(_effective_move(_move), self)
+		_on_attack_hit(target, _move)
+
+
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
-	if move == _leap_move and target == opponent and target.health < _health_before_hit and target.state != State.GUARD:
+	if move == _leap_move and target == opponent and target.health < _health_before_hit:
 		_leap_hit = true
 
 
@@ -395,6 +432,8 @@ func _tick_leap(delta: float) -> void:
 	if opponent == null or opponent.is_invulnerable():
 		_finish_leap()
 		return
+	# 撲中的那一刻雙方的縱深可能還差一點:落到被壓住的對手那條線上,尾巴才是對著他刺下去
+	lane_toward(opponent.ground_y, LEAP_SETTLE * delta)
 	_leap_time -= delta
 	if _leap_time > 0.0:
 		return
@@ -461,7 +500,7 @@ func _tick_hunt(delta: float) -> void:
 			var progress := 1.0 - clampf(_hunt_time / HUNT_TIME, 0.0, 1.0)
 			var next_x := lerpf(_hunt_from, _hunt_to, progress)
 			velocity = Vector2.ZERO
-			# 先判定、再移動:抓到的那一刻人還在對手面前,對手面向他防禦就擋得住
+			# 先判定、再移動:抓到的那一刻人還在對手面前,不會整個人穿過去才回頭咬
 			if _hunt_catches(global_position.x, next_x):
 				_hunt_grab()
 				return
@@ -472,11 +511,15 @@ func _tick_hunt(delta: float) -> void:
 				_recover_hunt(HUNT_MISS_RECOVERY)
 		Hunt.BITE:
 			velocity = Vector2.ZERO
+			# 腳下的地面也固定住:咬的期間被別的東西拉動縱深(例如還留在場上的「蒼」)的話,
+			# 人被擺回原位、地面卻跑掉,就會變成站在地面底下
+			adopt_ground(_hunt_ground)
 			global_position = _hunt_hold
 			if opponent == null or opponent.is_invulnerable():
 				_end_bite()  # 咬到一半對手就倒了
 				return
 			opponent.velocity = Vector2.ZERO
+			opponent.adopt_ground(_hunt_ground)  # 對手也一樣:地面固定在兩個人共用的這條線上
 			opponent.global_position = _victim_hold
 			_hunt_time -= delta
 			if _hunt_time > 0.0:
@@ -489,22 +532,26 @@ func _tick_hunt(delta: float) -> void:
 
 
 ## 這一格要經過的路段(from_x 到 to_x)上有沒有對手。
+## 衝刺是沿著自己那條線直直過去的:對手的縱深差太多(往裡或往外走開了)、或跳得比自己高很多,都抓不到。
 func _hunt_catches(from_x: float, to_x: float) -> bool:
-	if opponent == null or opponent.is_invulnerable():
+	if opponent == null or opponent.is_invulnerable() or not lane_hits(opponent, HUNT_LANE):
 		return false
-	if absf(opponent.global_position.y - global_position.y) > HUNT_HEIGHT:
+	if absf(opponent.height() - height()) > HUNT_HEIGHT:
 		return false
 	var x := opponent.global_position.x
 	return x >= minf(from_x, to_x) - HUNT_REACH and x <= maxf(from_x, to_x) + HUNT_REACH
 
 
-## 衝到對手面前:沒被防住就撲上去咬住,被防住就停在他面前。
+## 衝到對手面前:撲上去咬住。這一下沒有確實傷到他(例如被無下限擋下)就只是停在他面前。
 func _hunt_grab() -> void:
 	var dealt := _strike(_hunt_move)
-	var landed := dealt > 0 and opponent.state != State.GUARD
+	var landed := dealt > 0
 	var side := signf(opponent.global_position.x - global_position.x)
 	if side == 0.0:
 		side = facing
+	# 撲上去的那一刻站到對手那條線上(對手留在原地):咬的期間兩個人都被定住,腳下要是同一塊地面,
+	# 咬完之後才不會有人落到別條線上
+	join_lane(opponent)
 	global_position.x = clampf(opponent.global_position.x - side * HUNT_GAP, arena_min_x, arena_max_x)
 	facing = int(side)
 	if not landed or opponent.state == State.KO:
@@ -519,6 +566,7 @@ func _hunt_grab() -> void:
 	_hunt_time = BITE_INTERVAL
 	_bites_left = BITE_COUNT + 1  # 最後一口把人甩出去
 	_hunt_hold = global_position
+	_hunt_ground = ground_y
 	_victim_hold = opponent.global_position
 	_cast_anim = "bite1"
 	_anim_restart = true
@@ -588,6 +636,27 @@ func ai_skill2_range() -> float:
 	return 270.0
 
 
+## 尾殺在縱深上掃得比較寬。(跳擊用預設的 LANE_REACH。)
+func ai_skill2_lane() -> float:
+	return SWEEP_LANE
+
+
+## 獵殺本能衝出去就不會轉彎:要先對齊縱深。
+func ai_super_lane() -> float:
+	return HUNT_LANE
+
+
+## 讓對面的電腦知道要往裡或往外走開:獵殺本能蓄勢、衝刺的那條線(只打一條縱深)。
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if _hunt == Hunt.READY or _hunt == Hunt.DASH:
+		var to := _hunt_to if _hunt == Hunt.DASH else clampf(global_position.x + facing * HUNT_DISTANCE, arena_min_x, arena_max_x)
+		var left := _hunt_time if _hunt == Hunt.DASH else maxf(HUNT_START - _state_time, 0.0) + HUNT_TIME
+		hazards.append({"x": (global_position.x + to) / 2.0, "half_width": absf(to - global_position.x) / 2.0 + HUNT_REACH,
+				"time": maxf(left, 0.0), "ground": ground_y, "reach": HUNT_LANE})
+	return hazards
+
+
 ## 平常有氣就用在跳擊與尾殺上,只有少數回合會存氣。
 func _ai_save_chance() -> float:
 	return 0.3
@@ -598,13 +667,13 @@ func ai_saving_energy() -> bool:
 	return ai_saves_this_round and energy < super_cost()
 
 
-## 氣夠了、對手在衝得到的地方、又沒在防禦,就想撲上去。
+## 氣夠了、對手在衝得到的地方(沒有跳得太高)就想撲上去。
+## 縱深由 ai_super_lane 把關:沒對齊的話電腦會先走到對手那條線上再放。
 func ai_wants_super() -> bool:
 	if energy < super_cost() or _hunt != Hunt.NONE or opponent == null or opponent.is_invulnerable():
 		return false
 	var ahead := (opponent.global_position.x - global_position.x) * facing
-	return ahead > 0.0 and ahead < HUNT_DISTANCE - 40.0 and opponent.state != State.GUARD \
-			and absf(opponent.global_position.y - global_position.y) < HUNT_HEIGHT
+	return ahead > 0.0 and ahead < HUNT_DISTANCE - 40.0 and absf(opponent.height() - height()) < HUNT_HEIGHT
 
 
 # ---------- 顯示 ----------
@@ -616,7 +685,6 @@ func _update_visual() -> void:
 	_tails.glow = 1.0 if in_frenzy() else 0.0
 	# 被打飛、倒在地上的時候尾巴收起來
 	_tails.visible = state not in [State.LAUNCHED, State.DOWN, State.GETUP, State.KO]
-	_tails.modulate.a = 0.5 if state == State.TELEPORT else 1.0
 	if in_frenzy() and _has_sprite and state != State.KO:
 		_sprite.modulate = _sprite.modulate * Color(1.3, 0.82, 0.82)
 

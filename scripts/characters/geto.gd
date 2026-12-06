@@ -8,10 +8,16 @@ extends Fighter
 ## 被動:氣越多普通攻擊越痛,滿 5 格時 +30%(中間照比例)。
 ## 普通攻擊(按四下):游雲揮兩下;第三下把對手打飛,再用游雲把人拉回身前;第四下一腳踢飛。
 ##   蜈蚣型(skill,1 格氣 + 1 顆):召喚蜈蚣咒靈(血量 500),會自己爬去定期啃咬對手,被打掉才消失;場上最多兩隻。
-##   鯊魚型(上 + skill,2 格氣 + 1 顆):對手腳下出現一攤水,0.5 秒後鯊魚咒靈躍起撕咬;
+##   鯊魚型(skill2,2 格氣 + 1 顆):對手腳下出現一攤水,0.5 秒後鯊魚咒靈躍起撕咬;
 ##     咬中後附加【流血】(每秒扣當下血量的 0.5%)與【緩速】(移動速度 -30%)8 秒。
-##   極之番「漩渦」(下 + special,3 格氣 + 3 顆):身後凝聚咒靈的漩渦,1 秒後往前射出咒靈衝擊波,
+##   極之番「漩渦」(super,3 格氣 + 3 顆):身後凝聚咒靈的漩渦,1 秒後往前射出咒靈衝擊波,
 ##     持續傷害並附加【緩速】;放完自己進入【咒力滿盈】30 秒(每 20 秒自動回 1 格氣)。
+##
+## 縱深(場地有前後):
+##   普通攻擊照一般的規則(同一條線才打得到);第三下拉回來的時候,連縱深也一起拉到自己這條線上。
+##   蜈蚣有自己站的那條線:會慢慢爬向對手那條線,對齊了才咬;對手的拳腳、招式也要對得上牠那條線才打得到牠。
+##   鯊魚的水出現在對手腳下那條線,之後不會跟著人:左右走開、往裡往外走開都躲得掉。
+##   漩渦的衝擊波很粗,縱深上打得到 VORTEX_LANE 這麼遠(站在場地中間放,整個縱深都蓋得到)。
 
 const FX_DIR := "res://assets/geto_fx"
 const CURSE_COLOR := Color(0.72, 0.5, 1.0)
@@ -37,6 +43,7 @@ const PULL_DAMAGE := 20
 const PULL_REACH := 540.0         # 對手被打飛到這個距離內才拉得回來
 const PULL_TIME := 0.18           # 拉回來的人幾秒後落到身前
 const PULL_TO := Vector2(88, -34) # 拉到身前的位置(相對自己的腳底)
+const PULL_LANE := 60.0           # 被打飛的人和自己的縱深差在這之內才拉得回來
 const THIRD_RECOVERY := 0.26
 # 招式一:蜈蚣型咒靈
 const CENTIPEDE_COST := 100
@@ -45,6 +52,8 @@ const CENTIPEDE_HEALTH := 500
 const CENTIPEDE_CAST := 0.46
 const CENTIPEDE_RELEASE := 0.28
 const CENTIPEDE_SPEED := 230.0
+const CENTIPEDE_LANE_SPEED := 110.0  # 在縱深上爬向對手的速度(比人走得慢:往裡往外走開就甩得掉)
+const CENTIPEDE_ALIGN := 16.0     # 和對手的縱深差在這之內才開咬(比打得到的範圍小,咬下去才不會老是差一點)
 const CENTIPEDE_SCALE := 0.8      # 圖縮小一點,和角色的比例才對
 const CENTIPEDE_HEAD := 100.0     # 頭在身體中心前方多遠
 const CENTIPEDE_REACH := 92.0     # 頭離對手多近就開咬
@@ -65,6 +74,7 @@ const SHARK_DELAY := 0.5          # 水出現之後多久咬下去
 const SHARK_LEAP := 0.34          # 咬下去之前多久開始躍出水面(圖上躍起後 0.34 秒咬合)
 const SHARK_DAMAGE := 120
 const SHARK_SIZE := Vector2(120, 190)
+const SHARK_LANE := 40.0          # 縱深上咬得到多遠(那攤水有一點前後的寬度)
 const SHARK_LAUNCH := Vector2(40, -560)
 const STATUS_TIME := 8.0
 const BLEED_RATE := 0.005
@@ -80,6 +90,7 @@ const VORTEX_DAMAGE := 50
 const VORTEX_FINAL := 90
 const VORTEX_SIZE := Vector2(1300, 150)
 const VORTEX_HEIGHT := -66.0
+const VORTEX_LANE := 75.0         # 縱深上打得到多遠(衝擊波粗 150:上下各一半)
 const VORTEX_GROW := 0.22         # 衝擊波幾秒內伸到最長
 const VORTEX_SLOW := 6.0
 const WAVE_ART := 424.0           # 衝擊波的圖從起點到最前端多長(點陣圖像素,見 tools/pixelfx_custom/anifight/curse-wave.js)
@@ -96,6 +107,7 @@ class Centipede:
 	var sprite: AnimatedSprite2D
 	var bar: ColorRect
 	var slot := 0            # 0:從本體這一側咬;1:繞到對手背後
+	var ground := 0.0        # 牠所在的縱深(腳下地面的 y)
 	var facing := 1
 	var health := 0
 	var cooldown := 0.0      # 還要多久才能再咬
@@ -117,16 +129,17 @@ var _kick_move: AttackData
 var _fling_done := false
 var _fling_hit := false
 var _pull_done := false
+var _pull_lane_time := 0.0       # 拉回來的途中:還要多久把人拉到自己這條縱深上
 
 var _centipedes: Array[Centipede] = []
 var _bite_move: AttackData
-var _floor_y := 0.0
 
 var _shark_move: AttackData
 var _shark_pending := false
 var _shark_leapt := false
 var _shark_time := 0.0
-var _shark_at := Vector2.ZERO
+var _shark_at := Vector2.ZERO    # 水的位置(在那條縱深的地面上)
+var _shark_ground := 0.0         # 水所在的縱深
 var _puddle: Node2D
 
 var _vortex := Vortex.NONE
@@ -134,6 +147,7 @@ var _vortex_time := 0.0
 var _vortex_tick := 0.0
 var _vortex_dir := 1
 var _vortex_origin := Vector2.ZERO
+var _vortex_ground := 0.0        # 衝擊波所在的縱深(發射那一刻自己站的地方)
 var _vortex_node: Node2D          # 身後的漩渦
 var _wave_node: Node2D            # 射出去的衝擊波
 var _wave_sprite: AnimatedSprite2D
@@ -149,7 +163,6 @@ var _status_label: Label
 func _ready() -> void:
 	super()
 	_preload_sheet(FX_DIR)
-	_floor_y = global_position.y
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -213,7 +226,7 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_clear_vortex()
 	_overflow_time = 0.0
 	_regen_bank = 0.0
-	_floor_y = spawn_position.y
+	_pull_lane_time = 0.0
 	super(spawn_position, spawn_facing)
 	_stock_shown = -1
 	_emit_stock()
@@ -227,8 +240,7 @@ func _exit_tree() -> void:
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
+	_tick_pull_lane(delta)
 	_tick_stock(delta)
 	_tick_centipedes(delta)
 	_tick_shark(delta)
@@ -301,8 +313,7 @@ func _effective_move(move: AttackData) -> AttackData:
 
 func _try_character_actions() -> bool:
 	if _super_pressed() and energy < super_cost():
-		# 漩渦放不出來(氣或咒靈不夠):把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
+		# 漩渦放不出來(氣或咒靈不夠):把這一下按鍵丟掉,不留到之後
 		_buffer.erase("super")
 		return false
 	if _skill2_pressed():
@@ -310,8 +321,7 @@ func _try_character_actions() -> bool:
 			_use_stock(1)
 			_start_shark()
 			return true
-		# 放不出來:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-		_buffer.erase("skill")
+		# 放不出來:把這一下按鍵丟掉,不留到之後
 		_buffer.erase("skill2")
 		return false
 	if _skill1_pressed():
@@ -352,7 +362,8 @@ func _tick_attack(delta: float) -> void:
 func _tick_third() -> void:
 	if not _fling_done and _state_time >= FLING_AT:
 		_fling_done = true
-		var center := global_position + Vector2(FLING_OFFSET.x * facing, FLING_OFFSET.y)
+		# 判定的位置是照自己這條線算的;對手的縱深差在打得到的範圍內,高低就和站在同一條線上一樣
+		var center := Vector2(global_position.x + FLING_OFFSET.x * facing, ground_y - height() + FLING_OFFSET.y)
 		_spawn_effect("slash", global_position, _bright(Color(STAFF_COLOR, 1.0), 1.3), 1.2, facing < 0, 0.0, true)
 		if _rect_hits_opponent(center, FLING_SIZE):
 			_fling_hit = _land(_effective_move(_fling_move))
@@ -369,7 +380,7 @@ func _pull_back() -> void:
 	if foe == null or foe.state != State.LAUNCHED or foe.is_invulnerable():
 		return
 	var ahead := (foe.global_position.x - global_position.x) * facing
-	if ahead < 0.0 or ahead > PULL_REACH:
+	if ahead < 0.0 or ahead > PULL_REACH or not lane_hits(foe, PULL_LANE):
 		return
 	# 游雲伸直成一條線纏上去
 	var hand := global_position + Vector2(facing * 34.0, -70.0)
@@ -383,9 +394,23 @@ func _pull_back() -> void:
 	foe.take_hit(_effective_move(_pull_move), self)
 	if foe.state != State.LAUNCHED:
 		return
-	# 算好速度,讓人剛好在第四下踢出去的時候落到腳前
-	var target := Vector2(clampf(global_position.x + facing * PULL_TO.x, arena_min_x, arena_max_x), _floor_y + PULL_TO.y)
+	# 算好速度,讓人剛好在第四下踢出去的時候落到腳前。高低照他自己腳下的地面算;
+	# 縱深另外拉(見 _tick_pull_lane):同樣的時間內把人拉到自己這條線上,第四下才踢得到
+	var target := Vector2(clampf(global_position.x + facing * PULL_TO.x, arena_min_x, arena_max_x), foe.ground_y + PULL_TO.y)
 	foe.velocity = (target - foe.global_position) / PULL_TIME - Vector2(0, GRAVITY * PULL_TIME * 0.5)
+	_pull_lane_time = PULL_TIME
+
+
+## 游雲拉人的途中:把他的縱深也拉過來(離地的高度不變)。他落地、脫出、被別的東西打走就不拉了。
+func _tick_pull_lane(delta: float) -> void:
+	if _pull_lane_time <= 0.0:
+		return
+	var foe := opponent
+	if foe == null or foe.state != State.LAUNCHED or foe.is_invulnerable() or state == State.KO:
+		_pull_lane_time = 0.0
+		return
+	foe.lane_toward(ground_y, absf(foe.ground_y - ground_y) * minf(delta / _pull_lane_time, 1.0))
+	_pull_lane_time -= delta
 
 
 # ---------- 招式一:蜈蚣型咒靈 ----------
@@ -409,7 +434,9 @@ func _summon_centipede() -> void:
 	centipede.node = Node2D.new()
 	centipede.node.z_index = 1
 	get_parent().add_child(centipede.node)
-	centipede.node.global_position = Vector2(clampf(global_position.x + facing * 90.0, arena_min_x, arena_max_x), _floor_y)
+	# 從自己身前、自己站的這條線上冒出來
+	centipede.ground = ground_y
+	centipede.node.global_position = Vector2(clampf(global_position.x + facing * 90.0, arena_min_x, arena_max_x), centipede.ground)
 	centipede.sprite = _sheet_sprite(FX_DIR, "centipede")
 	if centipede.sprite != null:
 		centipede.sprite.scale *= CENTIPEDE_SCALE
@@ -474,7 +501,6 @@ func _tick_centipedes(delta: float) -> void:
 		centipede.cooldown = maxf(centipede.cooldown - delta, 0.0)
 		centipede.grace = maxf(centipede.grace - delta, 0.0)
 		var at := centipede.node.global_position
-		at.y = _floor_y
 		if centipede.biting:
 			centipede.time += delta
 			if not centipede.fired and centipede.time >= CENTIPEDE_WINDUP:
@@ -491,14 +517,20 @@ func _tick_centipedes(delta: float) -> void:
 				centipede.facing = int(signf(foe.global_position.x - at.x))
 			if absf(gap) > 6.0:
 				at.x += signf(gap) * minf(CENTIPEDE_SPEED * delta, absf(gap))
+			# 縱深上也往對手那條線爬(爬得比人走得慢)
+			centipede.ground = move_toward(centipede.ground, clampf(foe.ground_y, LANE_TOP, LANE_BOTTOM), CENTIPEDE_LANE_SPEED * delta)
 			var head := at.x + centipede.facing * CENTIPEDE_HEAD
 			if centipede.cooldown <= 0.0 and input_enabled and not foe.is_invulnerable() \
-					and absf(foe.global_position.x - head) <= CENTIPEDE_REACH and foe.global_position.y >= _floor_y - 80.0:
+					and absf(foe.global_position.x - head) <= CENTIPEDE_REACH and foe.height() <= 80.0 \
+					and absf(foe.ground_y - centipede.ground) <= CENTIPEDE_ALIGN:
 				centipede.biting = true
 				centipede.time = 0.0
 				centipede.fired = false
 				_centipede_play(centipede, "centipede_bite")
+		at.y = centipede.ground
 		centipede.node.global_position = at
+		# 比對手靠外面(靠近鏡頭)就畫在他前面,靠裡面就畫在他後面
+		centipede.node.z_index = foe.z_index + (1 if centipede.ground >= foe.ground_y - 0.5 else -1)
 		if centipede.sprite != null:
 			centipede.sprite.flip_h = centipede.facing < 0
 
@@ -508,12 +540,12 @@ func _centipede_play(centipede: Centipede, animation: String) -> void:
 		centipede.sprite.play(animation)
 
 
-## 咬一口。挨打的方向、擋不擋得住都照蜈蚣的位置算,所以出手的那一刻先把自己「借放」到牠那裡。
+## 咬一口:只咬得到牠那條線上的人。挨打的方向照蜈蚣的位置算,所以出手的那一刻先把自己「借放」到牠那裡。
 func _centipede_bite(centipede: Centipede) -> void:
-	var from := centipede.node.global_position
+	var from := Vector2(centipede.node.global_position.x, centipede.ground)
 	var center := from + Vector2(centipede.facing * (CENTIPEDE_HEAD + 8.0), -44.0)
 	Sfx.play("rika_claw")
-	if not _rect_hits_opponent(center, CENTIPEDE_BITE_SIZE):
+	if not _rect_hits_opponent(center, CENTIPEDE_BITE_SIZE, centipede.ground):
 		return
 	var own_position := global_position
 	var own_facing := facing
@@ -524,31 +556,42 @@ func _centipede_bite(centipede: Centipede) -> void:
 	facing = own_facing
 
 
-func _centipede_rect(centipede: Centipede) -> Rect2:
-	var at := centipede.node.global_position
-	return Rect2(at.x - CENTIPEDE_BODY.x / 2.0, at.y - CENTIPEDE_BODY.y, CENTIPEDE_BODY.x, CENTIPEDE_BODY.y)
+## 蜈蚣會被打到的範圍。frame_ground 是「拿來比的那條線」:高低是比離各自地面的高度,
+## 所以把牠當成站在那條線上來算(和 Fighter._rect_hits_opponent 比人的方式一樣)。
+func _centipede_rect(centipede: Centipede, frame_ground: float) -> Rect2:
+	var x := centipede.node.global_position.x
+	return Rect2(x - CENTIPEDE_BODY.x / 2.0, frame_ground - CENTIPEDE_BODY.y, CENTIPEDE_BODY.x, CENTIPEDE_BODY.y)
 
 
-## 對手的普通攻擊掃到蜈蚣:同一下揮擊只算一次。
+## 對手的普通攻擊掃到蜈蚣:要和牠在同一條線上(縱深差在 LANE_REACH 以內)才打得到;同一下揮擊只算一次。
 func _check_centipede_swings() -> void:
-	var swing := opponent.swing_rect()
+	var foe := opponent
+	var swing := foe.swing_rect()
 	if not swing.has_area():
 		for centipede in _centipedes:
 			centipede.struck = false
 		return
+	# 他的攻擊框已經照「我」的縱深上下移過了(見 Fighter._check_hits):先還原成在他自己那條線上的高度
+	swing.position.y -= foe._hit_shape.position.y - foe._hit_base_y
 	for centipede: Centipede in _centipedes.duplicate():
-		if not centipede.struck and swing.intersects(_centipede_rect(centipede)):
+		if centipede.struck or absf(foe.ground_y - centipede.ground) > LANE_REACH:
+			continue
+		if swing.intersects(_centipede_rect(centipede, foe.ground_y)):
 			centipede.struck = true
-			_hurt_centipede(centipede, opponent.swing_damage())
+			_hurt_centipede(centipede, foe.swing_damage())
 
 
 ## 對手的招式(飛行道具、範圍技)掃過場上:碰到的蜈蚣扣一大截血。連續判定的招式短時間內只算一次。
-func swept_by(center: Vector2, rect_size: Vector2) -> void:
+## 招式所在的縱深(from_ground)和蜈蚣那條線差太多就掃不到;沒給縱深的當作就在牠那條線上。
+func swept_by(center: Vector2, rect_size: Vector2, from_ground: float = NAN, lane_reach: float = LANE_REACH) -> void:
 	if _centipedes.is_empty():
 		return
 	var area := Rect2(center - rect_size / 2.0, rect_size)
 	for centipede: Centipede in _centipedes.duplicate():
-		if centipede.grace <= 0.0 and area.intersects(_centipede_rect(centipede)):
+		var frame := centipede.ground if is_nan(from_ground) else from_ground
+		if centipede.grace > 0.0 or absf(centipede.ground - frame) > lane_reach:
+			continue
+		if area.intersects(_centipede_rect(centipede, frame)):
 			centipede.grace = CENTIPEDE_SWEEP_GRACE
 			_hurt_centipede(centipede, CENTIPEDE_SWEEP_DAMAGE)
 
@@ -588,10 +631,11 @@ func _start_shark() -> void:
 	_start_cast(SHARK_CAST, SHARK_RELEASE, _release_shark)
 
 
-## 水出現在對手現在站的地方(對手之後走開就咬不到)。
+## 水出現在對手現在站的地方、他腳下那條線的地面上(對手之後左右走開、往裡往外走開就咬不到)。
 func _release_shark() -> void:
 	var x := opponent.global_position.x if opponent != null else global_position.x + facing * 200.0
-	_shark_at = Vector2(clampf(x, arena_min_x, arena_max_x), _floor_y)
+	_shark_ground = opponent.ground_y if opponent != null else ground_y
+	_shark_at = Vector2(clampf(x, arena_min_x, arena_max_x), _shark_ground)
 	_shark_time = SHARK_DELAY
 	_free_puddle()
 	_puddle = _sheet_prop(FX_DIR, "puddle", Vector2(132, 14), Color(0.12, 0.18, 0.36, 0.9))
@@ -617,7 +661,7 @@ func _tick_shark(delta: float) -> void:
 		Sfx.play("rika_claw")
 	if _shark_time > 0.0:
 		return
-	if _rect_hits_opponent(_shark_at + Vector2(0, -SHARK_SIZE.y / 2.0), SHARK_SIZE) and _land(_shark_move):
+	if _rect_hits_opponent(_shark_at + Vector2(0, -SHARK_SIZE.y / 2.0), SHARK_SIZE, _shark_ground, SHARK_LANE) and _land(_shark_move):
 		opponent.bleed(STATUS_TIME, BLEED_RATE)
 		opponent.slow(STATUS_TIME, SLOW_SCALE)
 		screen_shake.emit(9.0)
@@ -688,7 +732,7 @@ func _tick_vortex(delta: float) -> void:
 	if _vortex_tick <= 0.0:
 		_vortex_tick = VORTEX_TICK
 		var center := _vortex_origin + Vector2(_vortex_dir * length / 2.0, 0.0)
-		if _rect_hits_opponent(center, Vector2(length, VORTEX_SIZE.y)):
+		if _rect_hits_opponent(center, Vector2(length, VORTEX_SIZE.y), _vortex_ground, VORTEX_LANE):
 			var last := _vortex_time <= VORTEX_TICK
 			if _land(_vortex_final_move if last else _vortex_move):
 				opponent.slow(VORTEX_SLOW, SLOW_SCALE)
@@ -700,7 +744,9 @@ func _fire_vortex() -> void:
 	_vortex = Vortex.FIRING
 	_vortex_time = VORTEX_FIRE
 	_vortex_tick = 0.0
-	_vortex_origin = global_position + Vector2(_vortex_dir * 46.0, VORTEX_HEIGHT)
+	# 衝擊波留在發射那一刻自己站的那條線上
+	_vortex_ground = ground_y
+	_vortex_origin = Vector2(global_position.x + _vortex_dir * 46.0, _vortex_ground + VORTEX_HEIGHT)
 	Sfx.play("cannon_fire")
 	screen_shake.emit(10.0)
 	_wave_node = Node2D.new()
@@ -802,11 +848,25 @@ func ai_skill_range() -> float:
 	return 900.0
 
 
+## 蜈蚣是叫出來自己爬過去的、鯊魚的水直接出現在對手腳下:兩招都不用先對齊縱深。
+func ai_skill_lane() -> float:
+	return INF
+
+
+func ai_skill2_lane() -> float:
+	return INF
+
+
+## 漩渦的衝擊波很粗,不用對得很準(留一點餘裕:蓄力的一秒裡對手還會走動)。
+func ai_super_lane() -> float:
+	return VORTEX_LANE - 15.0
+
+
 ## 鯊魚:水出現在對手腳下,距離不限;對手在半空或倒地時不放(咬不到)。
 func ai_skill2_ready() -> bool:
 	if _stock < 1 or _shark_pending or energy < SHARK_COST or opponent == null:
 		return false
-	return opponent.is_on_floor() and not opponent.is_invulnerable()
+	return opponent.on_ground() and not opponent.is_invulnerable()
 
 
 func ai_skill2_range() -> float:
@@ -817,7 +877,7 @@ func ai_skill2_range() -> float:
 func ai_wants_super() -> bool:
 	if energy < VORTEX_COST or _stock < VORTEX_STOCK or _vortex != Vortex.NONE or opponent == null:
 		return false
-	return absf(opponent.global_position.x - global_position.x) <= VORTEX_SIZE.x * 0.7 and opponent.global_position.y >= _floor_y - 120.0
+	return absf(opponent.global_position.x - global_position.x) <= VORTEX_SIZE.x * 0.7 and opponent.height() <= 120.0
 
 
 ## 要蓄力一秒,期間被打就白費了。

@@ -37,6 +37,7 @@ var _stab_clock: Array[float] = [-1.0, -1.0, -1.0, -1.0]  # 這條尾巴伸出�
 var _stab_hold: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _stab_target: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var _sweep := -1.0   # 橫掃的進度 0 到 1;小於 0 代表沒有在掃
+var _sweep_lean := 0.0  # 橫掃掃到身前時,尾端往畫面下方(正)或上方(負)偏多少:對手站在別條縱深上時用
 
 
 ## 讓第 index 條尾巴伸到 target(以腳底為原點、面向為正),停 hold 秒後收回。
@@ -55,13 +56,17 @@ func stab_all(target: Vector2, hold: float, spread: float = 20.0) -> void:
 
 
 ## 橫掃的進度(0 到 1);掃完傳 -1。
-func sweep(progress: float) -> void:
+## 場地有前後的縱深:對手站得比自己裡面或外面時,lean 給他在畫面上高(負)或低(正)多少像素,
+## 尾巴越掃到身前就越往那邊偏,看起來才是掃在他身上。(stab 的目標本來就是畫面上的位置,呼叫的人自己加。)
+func sweep(progress: float, lean: float = 0.0) -> void:
 	_sweep = progress
+	_sweep_lean = lean
 
 
 ## 全部收回背後(被打斷、回合重置時)。
 func relax() -> void:
 	_sweep = -1.0
+	_sweep_lean = 0.0
 	for index in MAX_TAILS:
 		_stab_clock[index] = -1.0
 
@@ -100,8 +105,11 @@ func _draw() -> void:
 		var bulge := 0.36  # 曲線拱起來的程度:在背後時拱成弧形,伸出去時拉直
 		if _sweep >= 0.0:
 			# 幾條尾巴前後錯開一點,掃起來像一把扇子
-			var angle := lerpf(SWEEP_FROM, SWEEP_TO, clampf(_sweep * 1.15 - index * 0.05, 0.0, 1.0))
+			var swing := clampf(_sweep * 1.15 - index * 0.05, 0.0, 1.0)
+			var angle := lerpf(SWEEP_FROM, SWEEP_TO, swing)
 			tip = root + Vector2(cos(angle), sin(angle)) * (SWEEP_RADIUS + index * 12.0)
+			# 還在背後時不偏,掃到身前才偏向對手那條縱深
+			tip.y += _sweep_lean * swing
 			bulge = 0.22
 		else:
 			var reach := _reach(index)

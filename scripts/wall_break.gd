@@ -49,9 +49,10 @@ var phase := Phase.NONE
 var chaser: Fighter
 var victim: Fighter
 var side := 1                    # 撞破的是哪一邊的牆(-1 左、1 右);進了新場景也繼續往這個方向飛
-## 地圖的左右邊界與地板高度(場景座標),由對戰場景設定
+## 地圖的左右邊界(場景座標),由對戰場景設定
 var stage_left := 0.0
 var stage_right := 0.0
+## 這一次演出的地面高度:被打飛的人腳下的地面(開始時記下來,追擊的人也換到這條線上)
 var floor_y := 0.0
 ## 對戰場景提供的動作:換背景、設定白畫面的濃度(0 到 1)、演出結束
 var on_swap: Callable
@@ -89,6 +90,8 @@ func start(attacker: Fighter, target: Fighter, wall_side: int) -> void:
 	victim.begin_scripted()
 	chaser.begin_scripted()
 	victim.scripted_pose("launched", -1, -side)
+	floor_y = victim.ground_y
+	chaser.adopt_ground(floor_y)
 	chaser.global_position.y = floor_y
 	chaser.scripted_pose("dash", -1, side)
 	victim.wall_break_effect(side)

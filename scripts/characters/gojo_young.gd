@@ -7,10 +7,13 @@ extends Fighter
 ##   每回合開場有 10 秒「無下限」:期間對手的所有攻擊都無效,
 ##   但每被打中一下,無下限的剩餘時間會少 0.5 秒。
 ## 招式
-##   術式「蒼放」(skill,1 格):閃身到對手背後,凝聚一顆小蒼球向前甩出,命中擊飛。
-##   無下限(上 + skill,2 格):進入「無下限」狀態 10 秒。
-##   術式順轉「蒼」(下 + special,3 格):在前方凝聚巨大的吸引球體,把對手吸進去
+##   術式「蒼放」(skill,1 格):閃身到對手背後(也換到他的縱深),凝聚一顆小蒼球向前甩出,命中擊飛。
+##     蒼球沿著甩出那一刻的縱深直線飛:看到他閃到背後,往裡或往外走開就閃得掉。
+##   無下限(skill2,2 格):進入「無下限」狀態 10 秒。
+##   術式順轉「蒼」(super,3 格):在前方凝聚巨大的吸引球體,把對手吸進去
 ##     持續造成微量傷害,3 秒後往自己身後甩出,造成大量傷害。施放期間自己不能行動。
+##     球體很大,縱深上吸得很遠(站在場地中間放,整個場地都吸得到),而且吸力比走路快:
+##     要躲只能在他貼著場地邊緣放的時候站到另一邊。
 
 const BLUE_COLOR := Color(0.3, 0.55, 1.0)
 const INFINITY_COLOR := Color(0.72, 0.9, 1.0)
@@ -46,6 +49,8 @@ const ORB_RANGE := 620.0            # 對手離球體的水平距離在這之內
 const ORB_PULL_SPEED := 520.0
 const ORB_LIFT_DISTANCE := 150.0    # 拉到這麼近之後開始往上吸進球體
 const ORB_CAPTURE_RADIUS := 95.0
+const ORB_LANE_RANGE := 90.0        # 縱深差在這之內就會被吸過去
+const ORB_LANE_PULL := 260.0        # 往球體的縱深拉過去的速度(比走路快:吸住了就走不掉)
 const ORB_TICK := 0.8
 const ORB_TICK_DAMAGE := 25
 const ORB_THROW_DAMAGE := 430
@@ -64,6 +69,7 @@ var _barrier_tried := false
 var _push_gathering := false
 var _push_fly_time := 0.0
 var _push_direction := 1
+var _push_ground := 0.0   # 甩出去的蒼球所在的縱深
 var _push_node: ColorRect
 var _push_move: AttackData
 
@@ -72,6 +78,7 @@ var _orb_time := 0.0
 var _orb_tick := 0.0
 var _orb_direction := 1
 var _orb_position := Vector2.ZERO
+var _orb_ground := 0.0    # 球體所在的縱深(放出來那一刻自己腳下的地面);_orb_position 是照這條線算的
 var _orb_from := Vector2.ZERO
 var _orb_captured := false
 var _orb_node: ColorRect
@@ -165,14 +172,12 @@ func _physics_process(delta: float) -> void:
 
 func _try_character_actions() -> bool:
 	if _super_pressed() and not _knows("blue_pull"):
-		# 順轉「蒼」失效:把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
+		# 順轉「蒼」失效:把這一下按鍵丟掉,不要留在緩衝裡
 		_buffer.erase("super")
 		return false
 	if _skill2_pressed():
 		if not _knows("infinity"):
-			# 無下限失效:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-			_buffer.erase("skill")
+			# 無下限失效:把這一下按鍵丟掉
 			_buffer.erase("skill2")
 			return false
 		if _spend_energy(INFINITY_COST):
@@ -192,6 +197,20 @@ func _start_super() -> void:
 ## 電腦操作時:留氣給無下限與順轉「蒼」,不要花在通用大招上。
 func ai_energy_reserve() -> int:
 	return INFINITY_COST
+
+
+## 蒼放會閃到對手身邊(換到他的縱深),隔多遠都能放;無下限是強化自己,不用對準人。
+func ai_skill_lane() -> float:
+	return INF
+
+
+func ai_skill2_lane() -> float:
+	return INF
+
+
+## 順轉「蒼」縱深上吸得很遠,但不是整個場地。
+func ai_super_lane() -> float:
+	return ORB_LANE_RANGE
 
 
 ## 順轉「蒼」要站著吸三秒,途中被打就白費 3 格氣:氣夠了就找打不到自己的時機放。
@@ -293,6 +312,7 @@ func _release_push() -> void:
 	_push_gathering = false
 	_push_fly_time = PUSH_ORB_LIFETIME
 	_push_direction = facing
+	_push_ground = ground_y  # 蒼球沿著這條縱深飛,之後自己走開它也不會跟著跑
 	_set_push_orb(PUSH_ORB_SIZE, _push_hand_point())
 
 
@@ -324,7 +344,7 @@ func _tick_push(delta: float) -> void:
 	_push_node.position.x += _push_direction * PUSH_ORB_SPEED * delta
 	_push_node.rotation += delta * 14.0
 	var center := _push_node.position + _push_node.size / 2.0
-	if _rect_hits_opponent(center, _push_node.size):
+	if _rect_hits_opponent(center, _push_node.size, _push_ground):
 		opponent.take_hit(_push_move, self)
 		# 蒼球在對手身上炸開。沒有點陣特效時是四條散開的線
 		var burst := _spawn_effect("blast", center, _bright(BLUE_COLOR, 1.6), 0.6)
@@ -359,6 +379,7 @@ func _release_orb() -> void:
 	_orb_direction = facing
 	_orb_position = global_position + Vector2(ORB_OFFSET.x * facing, ORB_OFFSET.y)
 	_orb_position.x = clampf(_orb_position.x, arena_min_x, arena_max_x)
+	_orb_ground = ground_y
 	# 把東西吸進去的漩渦。半透明,才看得到被吸在裡面的對手
 	_orb_node = _spawn_rect(Vector2(ORB_SIZE, ORB_SIZE), Color(BLUE_COLOR, 0.5), _orb_position, 2, "void")
 	if _orb_node.get_child_count() > 0:
@@ -400,7 +421,9 @@ func _tick_orb(delta: float) -> void:
 	_orb_node.position = _orb_position - _orb_node.size / 2.0
 	var holding := _orb_captured and reachable
 	if holding:
+		# 球裡的人跟著球走;腳下的地面就是球體所在的縱深,甩出去之後落在這條線上
 		opponent.global_position = _orb_position + Vector2(0, BODY_SIZE.y / 2.0)
+		opponent.adopt_ground(_orb_ground)
 		opponent.velocity = Vector2.ZERO
 	if progress < 1.0:
 		return
@@ -420,13 +443,19 @@ func _tick_orb(delta: float) -> void:
 
 
 ## 把對手往球體吸。回傳對手是否已經在球體裡。
+## 球體在 _orb_ground 這條縱深上:對手的位置先換算成「站在這條線上」的樣子(左右不變、離地一樣高)再比遠近,
+## 縱深則另外用 lane_toward 拉過來。
 func _pull_into_orb(delta: float) -> bool:
 	if opponent.is_immovable():
 		return false
-	var chest := opponent.global_position + Vector2(0, -BODY_SIZE.y / 2.0)
+	# 縱深差太多:吸不到。已經在球裡的人不會因為這樣掉出來
+	if not _orb_captured and not lane_hits(opponent, ORB_LANE_RANGE, _orb_ground):
+		return false
+	var chest := Vector2(opponent.global_position.x, _orb_ground - opponent.height() - BODY_SIZE.y / 2.0)
 	var offset := _orb_position - chest
 	if offset.length() <= ORB_CAPTURE_RADIUS:
-		# 吸進球體:固定在球心,定時造成微量傷害
+		# 吸進球體:固定在球心(縱深也對齊球體),定時造成微量傷害
+		opponent.set_lane(_orb_ground)
 		opponent.global_position += offset * minf(12.0 * delta, 1.0)
 		opponent.velocity = Vector2.ZERO
 		_orb_tick -= delta
@@ -437,9 +466,11 @@ func _pull_into_orb(delta: float) -> bool:
 	if absf(offset.x) > ORB_RANGE:
 		return false
 	opponent.global_position.x = move_toward(opponent.global_position.x, _orb_position.x, ORB_PULL_SPEED * delta)
+	opponent.lane_toward(_orb_ground, ORB_LANE_PULL * delta)
 	if absf(_orb_position.x - opponent.global_position.x) <= ORB_LIFT_DISTANCE:
-		# 夠近了:連人帶腳吸離地面
-		opponent.global_position.y = move_toward(opponent.global_position.y, _orb_position.y + BODY_SIZE.y / 2.0, ORB_PULL_SPEED * delta)
+		# 夠近了:連人帶腳吸離地面(往上吸的是離地的高度,和他現在站在哪條縱深無關)
+		var lift := move_toward(chest.y, _orb_position.y, ORB_PULL_SPEED * delta) - chest.y
+		opponent.global_position.y += lift
 		opponent.velocity = Vector2.ZERO
 	return false
 

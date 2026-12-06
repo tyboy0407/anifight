@@ -4,7 +4,8 @@ extends Fighter
 ##
 ## 動作慢、打得重:普攻是一記橫掃接一記把人打飛的重砸。
 ## 招式一「震地」(不耗氣,有冷卻):高舉雙手再砸向地面,衝擊沿著地面往兩邊傳出去,
-##   站在地上的人會被震飛;跳起來或防禦就躲得掉。
+##   站在地上的人會被震飛;跳起來就躲得掉。衝擊在縱深上也傳得很寬(QUAKE_LANE):
+##   要用走的躲,得往裡或往外走到離它那一條線夠遠的地方(它站在場地中間的話就走不出去,只能跳)。
 
 const SIZE := 1.7                       # 比一般角色大幾倍
 const TINT := Color(1.0, 0.74, 0.76)    # 把灰紫色的咒靈染得偏暗紅
@@ -15,6 +16,7 @@ const QUAKE_CAST := 1.05
 const QUAKE_RELEASE := 0.7
 const QUAKE_REACH := 400.0              # 往左右各傳多遠
 const QUAKE_HEIGHT := 70.0              # 離地這麼高以內才會被震到
+const QUAKE_LANE := 70.0                # 縱深上傳多遠(離它站的那一條線)
 const QUAKE_DAMAGE := 110
 const QUAKE_COOLDOWN := 7.0
 const QUAKE_FIRST := 3.0                # 回合開始後多久才會第一次震地
@@ -83,9 +85,9 @@ func _try_character_actions() -> bool:
 	return true
 
 
-## 雙手砸在地上:衝擊沿著地面往兩邊傳。
+## 雙手砸在地上:衝擊沿著地面往兩邊傳,縱深上也傳出去 QUAKE_LANE 那麼遠(砸下去那一刻它站的那條線算起)。
 func _release_quake() -> void:
-	var floor_y := global_position.y
+	var floor_y := ground_y
 	screen_shake.emit(16.0)
 	Sfx.play("wall_crash")
 	_spawn_effect("landing", global_position, Color.WHITE, 1.6)
@@ -93,25 +95,36 @@ func _release_quake() -> void:
 	for step in range(1, 6):
 		var offset := QUAKE_REACH * step / 5.0
 		var timer := get_tree().create_timer(0.04 * step, false, true)
-		timer.timeout.connect(_quake_dust.bind(floor_y, offset))
-	if opponent == null or opponent.global_position.y < floor_y - QUAKE_HEIGHT:
+		timer.timeout.connect(_quake_dust.bind(global_position.x, floor_y, offset))
+	if opponent == null or opponent.height() > QUAKE_HEIGHT:
 		return  # 跳起來躲掉了
-	if _rect_hits_opponent(Vector2(global_position.x, floor_y - QUAKE_HEIGHT / 2.0), Vector2(QUAKE_REACH * 2.0, QUAKE_HEIGHT)):
+	if _rect_hits_opponent(Vector2(global_position.x, floor_y - QUAKE_HEIGHT / 2.0), Vector2(QUAKE_REACH * 2.0, QUAKE_HEIGHT), floor_y, QUAKE_LANE):
 		_land(_quake_move)
 
 
-func _quake_dust(floor_y: float, offset: float) -> void:
+## 沙土揚在砸下去的那條線上,再往裡、往外各一排:看得出衝擊在縱深上有多寬。
+func _quake_dust(center_x: float, floor_y: float, offset: float) -> void:
 	if not is_inside_tree():
 		return
 	for side: float in [-1.0, 1.0]:
-		var x := global_position.x + side * offset
-		if x >= arena_min_x - 40.0 and x <= arena_max_x + 40.0:
-			_spawn_dust(Vector2(x, floor_y), 6, 1.3)
+		var x := center_x + side * offset
+		if x < arena_min_x - 40.0 or x > arena_max_x + 40.0:
+			continue
+		_spawn_dust(Vector2(x, floor_y), 6, 1.3)
+		for row: float in [-QUAKE_LANE / 2.0, QUAKE_LANE / 2.0]:
+			var y := floor_y + row
+			if y >= LANE_TOP and y <= LANE_BOTTOM:
+				_spawn_dust(Vector2(x, y), 3, 1.0)
 
 
 ## 給電腦對手的提示:震地放得出來的時候,對手在範圍內才放。
 func ai_skill_range() -> float:
 	return QUAKE_REACH * 0.85 if _quake_cooldown <= 0.0 else 0.0
+
+
+## 震地在縱深上傳得很寬。
+func ai_skill_lane() -> float:
+	return QUAKE_LANE
 
 
 func ai_skill2_ready() -> bool:

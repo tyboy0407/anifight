@@ -2,13 +2,15 @@ class_name GojoFighter
 extends Fighter
 ## 以五條悟為藍本的角色。氣量上限是 5 格(在 gojo.tscn 設定 max_energy = 500)。
 ## 無下限(被動):平常一直開著,對手的攻擊全部無效、也拉不動他。自己一出手(普攻、蒼、赫、領域、大招)
-##   就解除,之後要連續 10 秒不出手、也沒被打中才會恢復;期間再出手或被打中(防禦住不算)都重新等 10 秒。
+##   就解除,之後要連續 10 秒不出手、也沒被打中才會恢復;期間再出手或被打中都重新等 10 秒。
 ## 普通攻擊四段:兩拳、一腳把人往上踢、伸手抓住落下來的人、一拳打飛。
-## 蒼(skill):在前方生成吸引點,把對手拉過去,最多造成 5 下小傷害。不耗氣,有冷卻。
-## 赫(上 + skill):向前射出排斥彈,命中造成大傷害並擊飛。耗 1 格氣。
-##   按住可以凝聚最多 2.5 秒,球體越大、傷害越高;放開就射出。
-## 領域展開・無量空處(下 + special):定身對手 5 秒,期間對手受到的傷害變成 1.5 倍,
-##   並讓對手「氣閉」20 秒(無法累積氣量)。耗 4 格氣,取代通用超必殺。
+## 蒼(skill):在前方生成吸引點,把對手拉過去(左右、縱深都拉),最多造成 5 下小傷害。不耗氣,有冷卻。
+##   吸引點留在放出來的那條縱深上:離得太裡面或太外面的吸不到,被吸住的人往裡或往外走得出去。
+## 赫(skill2):向前射出排斥彈,命中造成大傷害並擊飛。耗 1 格氣。
+##   按住可以凝聚最多 2.5 秒,球體越大、傷害越高;放開就射出。凝聚時可以慢慢往裡、往外挪,瞄準對手的縱深。
+##   射出去之後沿著那條縱深直線飛,往裡或往外走開就閃得掉。
+## 領域展開・無量空處(super):定身對手 5 秒,期間對手受到的傷害變成 1.5 倍,
+##   並讓對手「氣閉」20 秒(無法累積氣量)。耗 4 格氣,取代通用超必殺。領域涵蓋整個場地,站在哪條縱深都躲不掉。
 
 # 無下限
 const INFINITY_WAIT := 10.0   # 解除之後要等幾秒才恢復
@@ -20,6 +22,7 @@ const CATCH_FROM := 0.06                 # 第四段出手後,從這時候開始
 const CATCH_UNTIL := 0.30                # 到這時候還沒抓到就算了,拳頭照樣打出去
 const CATCH_REACH := Vector2(190, 340)   # 抓得到前方多遠、頭上多高的對手
 const CATCH_BEHIND := 50.0               # 稍微飛到背後的也抓得到
+const CATCH_LANE := 45.0                 # 縱深差在這之內才搆得到(比拳腳寬一點:是伸手去抓)
 const CATCH_HOLD := Vector2(60, -26)     # 抓住時,對手的腳底相對於自己的位置
 const CATCH_SPEED := 1500.0              # 把人拉到手上的速度
 const CATCH_PIN := 0.6                   # 被抓住的人動彈不得多久(夠撐到拳頭打到)
@@ -38,6 +41,9 @@ const BLUE_PULL_SPEED := 430.0
 const BLUE_TICK := 0.2
 const BLUE_HIT_RADIUS := 80.0
 const BLUE_SIZE := 96.0
+const BLUE_LANE_RANGE := 70.0  # 縱深差在這之內才吸得到(站在中間放,幾乎整個場地;貼著邊放,另一邊吸不到)
+const BLUE_LANE_PULL := 110.0  # 往吸引點的縱深拉過去的速度:大約是走路的一半,往裡或往外走得出去
+const BLUE_HIT_LANE := 36.0    # 縱深差在這之內才會被吸引點打到
 const BLUE_COLOR := Color(0.3, 0.55, 1.0)
 # 赫:按住凝聚,放開(或凝聚到上限)射出。點一下就是最小的赫。
 const RED_COST := 100
@@ -52,8 +58,11 @@ const RED_SIZE_MAX := 130.0
 const RED_DAMAGE := 160
 const RED_DAMAGE_MAX := 360
 const RED_COLOR := Color(1.0, 0.25, 0.25)
+const RED_LANE_MAX := 52.0         # 凝聚到最大的赫在縱深上打得到多遠(最小的是 LANE_REACH)
+const RED_AIM_SCALE := 0.5         # 凝聚時往裡、往外挪的速度(相對於平常走路)
 const AI_CHARGE_DISTANCE := 380.0  # 電腦:離對手超過這個距離才會凝聚
-const AI_CHARGE_MAX := 1.2         # 電腦:平常最多凝聚幾秒# 領域展開
+const AI_CHARGE_MAX := 1.2         # 電腦:平常最多凝聚幾秒
+# 領域展開
 const DOMAIN_COST := 400
 const DOMAIN_CAST := 0.90
 const DOMAIN_RELEASE := 0.55
@@ -79,6 +88,7 @@ var _blue_time := 0.0
 var _blue_tick := 0.0
 var _blue_hits := 0
 var _blue_position := Vector2.ZERO
+var _blue_ground := 0.0       # 吸引點所在的縱深(放出來那一刻自己腳下的地面)
 var _blue_node: ColorRect
 var _blue_move: AttackData
 
@@ -87,6 +97,8 @@ var _red_charge_time := 0.0
 var _red_size := RED_SIZE
 var _red_time := 0.0
 var _red_direction := 1
+var _red_ground := 0.0        # 射出去的赫所在的縱深
+var _red_lane := LANE_REACH   # 這一發在縱深上打得到多遠(球越大越寬)
 var _red_node: ColorRect
 var _red_move: AttackData
 
@@ -181,6 +193,16 @@ func ai_super_is_safe() -> bool:
 	return _ai_opponent_cannot_interrupt()
 
 
+## 蒼:縱深差在吸得到的範圍內就值得放(會把人拉過來)。
+func ai_skill_lane() -> float:
+	return BLUE_LANE_RANGE
+
+
+## 領域涵蓋整個場地。
+func ai_super_lane() -> float:
+	return INF
+
+
 ## 電腦操作時赫要凝聚多久:對手被定身就凝聚到滿,離得遠就隨意凝聚一下,近身直接射。
 func ai_skill2_hold() -> float:
 	if opponent == null:
@@ -228,7 +250,7 @@ func _tick_infinity(delta: float) -> void:
 		return
 	if input_enabled and _hitstop <= 0.0:
 		_infinity_wait = maxf(_infinity_wait - delta, 0.0)
-	if _infinity_wait <= 0.0 and state in [State.IDLE, State.MOVE, State.JUMP, State.DASH, State.GUARD]:
+	if _infinity_wait <= 0.0 and state in [State.IDLE, State.MOVE, State.JUMP]:
 		_infinity_on = true
 		Sfx.play("infinity")
 		_power_burst(INFINITY_COLOR, 0.6)
@@ -255,7 +277,7 @@ func _emit_infinity() -> void:
 
 ## 無下限開著:任何招式都停在身前,沒有任何效果。
 ## (不把自己當成無敵,對手的招式才會照常打上來,電腦也才會主動進攻。)
-## 沒開的時候被打中(防禦住不算):重新等 10 秒。
+## 沒開的時候被打中:重新等 10 秒。
 func take_hit(move: AttackData, attacker: Fighter) -> void:
 	if in_infinity():
 		if not is_invulnerable():
@@ -263,7 +285,7 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 		return
 	var before := health
 	super(move, attacker)
-	if _infinity_passive() and health < before and state != State.GUARD:
+	if _infinity_passive() and health < before:
 		_infinity_wait = INFINITY_WAIT
 		_emit_infinity()
 
@@ -364,6 +386,9 @@ func _tick_catch(delta: float) -> void:
 	elif opponent.state != State.STUNNED:
 		_caught = false  # 被別的東西打走了
 		return
+	# 抓在手上的人和自己踩同一塊地面(人還在畫面上原本的位置,接著才被拉過來):
+	# 之後被打飛、或中途被放開,都落在這條縱深上
+	opponent.adopt_ground(ground_y)
 	# 把人拉到手上,拳頭打到之前都停在那裡
 	var hold := global_position + Vector2(CATCH_HOLD.x * facing, CATCH_HOLD.y)
 	hold.x = clampf(hold.x, arena_min_x, arena_max_x)
@@ -372,12 +397,15 @@ func _tick_catch(delta: float) -> void:
 	velocity.x = 0.0
 
 
-## 抓得到的只有被打到半空、還沒落地的對手,而且要在伸手搆得到的範圍內。
+## 抓得到的只有被打到半空、還沒落地的對手,而且要在伸手搆得到的範圍內(左右、高低、縱深都要)。
 func _can_catch() -> bool:
 	if opponent.state != State.LAUNCHED or opponent.is_invulnerable() or opponent.is_immovable():
 		return false
+	if not lane_hits(opponent, CATCH_LANE):
+		return false
 	var ahead := (opponent.global_position.x - global_position.x) * facing
-	var above := global_position.y - opponent.global_position.y
+	# 高低用離地的高度比:雙方站的縱深不同時,畫面上的 y 本來就不一樣
+	var above := opponent.height() - height()
 	return ahead >= -CATCH_BEHIND and ahead <= CATCH_REACH.x and above >= -20.0 and above <= CATCH_REACH.y
 
 
@@ -398,6 +426,7 @@ func _release_blue() -> void:
 	_clear_blue()
 	_blue_position = global_position + Vector2(BLUE_OFFSET.x * facing, BLUE_OFFSET.y)
 	_blue_position.x = clampf(_blue_position.x, arena_min_x, arena_max_x)
+	_blue_ground = ground_y  # 吸引點留在這條縱深上,之後自己走開它也不會跟著跑
 	_blue_time = BLUE_DURATION
 	_blue_tick = 0.0
 	_blue_hits = 0
@@ -415,14 +444,18 @@ func _tick_blue(delta: float) -> void:
 	var pulse := 1.0 + 0.25 * sin(_blue_time * 30.0)
 	_blue_node.scale = Vector2(pulse, pulse)
 
-	if opponent != null and not opponent.is_invulnerable():
+	# 左右夠近、縱深差也在範圍內才吸得到:站得太裡面或太外面的不受影響
+	if opponent != null and not opponent.is_invulnerable() and lane_hits(opponent, BLUE_LANE_RANGE, _blue_ground):
 		var distance := absf(_blue_position.x - opponent.global_position.x)
 		if distance <= BLUE_RANGE:
 			if not opponent.is_immovable():
 				opponent.global_position.x = move_toward(opponent.global_position.x, _blue_position.x, BLUE_PULL_SPEED * delta)
+				# 縱深也往吸引點拉;拉得比走路慢,所以往裡或往外走是掙脫得掉的
+				opponent.lane_toward(_blue_ground, BLUE_LANE_PULL * delta)
 			distance = absf(_blue_position.x - opponent.global_position.x)
-			# 最多打 5 下;打完之後還是會繼續把人拉住
-			if distance <= BLUE_HIT_RADIUS and _blue_tick <= 0.0 and _blue_hits < BLUE_MAX_HITS:
+			# 最多打 5 下;打完之後還是會繼續把人拉住。還沒被拉到吸引點的縱深附近就打不到
+			if distance <= BLUE_HIT_RADIUS and lane_hits(opponent, BLUE_HIT_LANE, _blue_ground) \
+					and _blue_tick <= 0.0 and _blue_hits < BLUE_MAX_HITS:
 				_blue_tick = BLUE_TICK
 				_blue_hits += 1
 				opponent.take_hit(_blue_move, self)
@@ -458,6 +491,9 @@ func _tick_red_charge(delta: float) -> void:
 		_clear_red()  # 凝聚途中被打斷
 		return
 	_red_charge_time += delta
+	# 凝聚的時候可以慢慢往裡、往外挪:赫只會沿著一條縱深直線飛,這樣才瞄得到走開的對手
+	if on_ground():
+		lane_step(_move_input().y * lane_speed() * RED_AIM_SCALE * _slow_factor() * delta)
 	# 抬手期間球體長到基本大小;之後才算凝聚,越久越大、傷害越高。
 	var charge := clampf(inverse_lerp(RED_RELEASE, RED_CHARGE_MAX, _red_charge_time), 0.0, 1.0)
 	if _red_charge_time < RED_RELEASE:
@@ -478,6 +514,9 @@ func _fire_red(charge: float) -> void:
 	_red_move.damage = int(round(lerpf(RED_DAMAGE, RED_DAMAGE_MAX, charge)))
 	_red_direction = facing
 	_red_time = RED_LIFETIME
+	# 射出去之後沿著這條縱深飛;球越大,往裡、往外打得到的範圍也越寬
+	_red_ground = ground_y
+	_red_lane = lerpf(LANE_REACH, RED_LANE_MAX, charge)
 	_cast_fired = true
 	_cast_duration = _state_time + RED_RECOVERY
 	_callout("赫", RED_COLOR, "red")
@@ -501,13 +540,11 @@ func _tick_red(delta: float) -> void:
 	_red_node.position.x += _red_direction * RED_SPEED * delta
 	var center := _red_node.position + _red_node.size / 2.0
 
-	if opponent != null and not opponent.is_invulnerable():
-		var target_center := opponent.global_position + Vector2(0, -BODY_SIZE.y / 2.0)
-		var reach := Vector2(_red_size + BODY_SIZE.x, _red_size + BODY_SIZE.y) / 2.0
-		if absf(target_center.x - center.x) <= reach.x and absf(target_center.y - center.y) <= reach.y:
-			opponent.take_hit(_red_move, self)
-			_clear_red()
-			return
+	# 球的位置是照射出那一刻的縱深(_red_ground)算的
+	if _rect_hits_opponent(center, Vector2(_red_size, _red_size), _red_ground, _red_lane):
+		opponent.take_hit(_red_move, self)
+		_clear_red()
+		return
 
 	if _red_time <= 0.0:
 		_clear_red()
@@ -527,6 +564,7 @@ func _release_domain() -> void:
 	Sfx.play("domain_void")
 	_clear_domain()
 	_domain_node = _make_domain_effect()
+	# 領域涵蓋整個場地:不看縱深,站在哪裡都會中
 	if opponent != null:
 		opponent.stun(DOMAIN_STUN, DOMAIN_DAMAGE, DOMAIN_VULNERABILITY)
 		if opponent.state == State.STUNNED:

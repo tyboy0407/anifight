@@ -10,16 +10,23 @@ extends Fighter
 ##   千鳥(skill,1 格):凝聚雷電 0.3 秒(期間被打會中斷),接著衝向前方把雷推到對手身上。
 ##     普通攻擊打到一半時按下去會變成「千鳥雷槍」(1 格):一腳把對手踢上空中,
 ##     再從手上射出一道長長的雷電刺向空中。
-##   豪火球之術(上 + skill,1 格):往前吐出一顆巨大的火球。確實打中的話對手會燃燒 5 秒,持續扣血。
-##     火球碰到對手後 1 秒內按普通攻擊,會瞬身到對手面前,從普通攻擊的第四段接下去。
-##   麒麟(下 + special,5 格):先一拳把對手打飛到遠處,立刻射出雷槍刺中他,使他麻痺 2 秒;
+##   豪火球之術(skill2,1 格):往前吐出一顆巨大的火球。打中的話對手會燃燒 5 秒,持續扣血。
+##     火球碰到對手後 1 秒內按普通攻擊,會瞬身到對手面前(連縱深一起),從普通攻擊的第四段接下去。
+##   麒麟(super,5 格):先一拳把對手打飛到遠處,立刻射出雷槍刺中他,使他麻痺 2 秒;
 ##     接著蓄力 1 秒,龍形的雷電從天而降,再麻痺 2 秒。
-##     那一拳沒打中(揮空、被防禦、被打斷)就收招,只扣 1 格氣,退回 4 格。
+##     那一拳沒打中(揮空、被打斷)就收招,只扣 1 格氣,退回 4 格。
 ## 大蛇之力
 ##   血條下方的計量條。隨時間慢慢累積,普通攻擊打中對手時也會累積,被對手打中會減少。
 ##   滿了之後招式一變成「蛇咬」、招式二變成「蛇籠」,都不耗氣;用了任何一招計量條就歸零。
-##   蛇咬:手變成一條白蛇往前咬。咬中(沒被防住)就把自己拉到對手面前,一刀砍倒對手。
+##   蛇咬:手變成一條白蛇往前咬。咬中就把自己拉到對手面前,一刀砍倒對手。
 ##   蛇籠:一群小白蛇在腳邊的地面散開,停留 5 秒後融化。對手踩到就被白蛇纏住,3 秒無法動彈。
+## 縱深(場地有前後的深度,招式只分左右;見 fighter.gd 的「縱深」)
+##   只打自己那一條線的:普通攻擊、苦無、拔刀衝刺、千鳥雷槍、蛇咬、麒麟的那一拳。往裡或往外走開就閃得掉。
+##   千鳥:衝出去之後只會慢慢往對手的縱深修正(CHIDORI_LANE_TRACK),趁凝聚的時候走開就打不到。
+##   豪火球:沿著放出來那一刻的線直飛,火球很大,縱深上打得比較寬(FIRE_LANE_REACH)。
+##   麒麟的落雷:雷雲連縱深一起追著對手,落雷前 0.4 秒定住;範圍在縱深上也比較寬(KIRIN_LANE_REACH)。
+##   蛇籠:鋪在放出來那一刻腳下的地面,縱深上佔 CAGE_LANE_REACH,可以從旁邊繞過去。
+##   瞬身追擊、蛇咬咬中後把自己拉過去:會換到對手的那條線上。
 
 const LIGHTNING_COLOR := Color(0.62, 0.85, 1.0)
 const FIRE_COLOR := Color(1.0, 0.55, 0.2)
@@ -63,6 +70,7 @@ const CHIDORI_LOW := Vector2(22, -28)   # 凝聚時雷電的位置(朝下的手�
 const CHIDORI_HAND := Vector2(62, -68)  # 衝刺時雷電的位置(往前推的手)
 const CHIDORI_SIZE := Vector2(90, 100)
 const CHIDORI_ART_SCALE := 0.7        # 手上那團雷電的圖縮小到這個比例,才不會把人蓋住
+const CHIDORI_LANE_TRACK := 70.0      # 衝刺中往對手的縱深修正的速度(只有走路的三分之一:往裡、往外走開就閃得掉)
 # 千鳥雷槍
 const SPEAR_COST := 100
 const SPEAR_KICK_DAMAGE := 50
@@ -85,6 +93,7 @@ const FIRE_MOUTH := Vector2(66, -86)
 const FIRE_SPEED := 620.0
 const FIRE_LIFETIME := 1.0
 const FIRE_SIZE := Vector2(130, 120)
+const FIRE_LANE_REACH := 45.0         # 火球很大:縱深上比一般招式(LANE_REACH)打得寬一點
 const FIRE_ART_SCALE := 1.8           # 火球的圖再放大這麼多倍(「巨大的火球」)
 const FIRE_DAMAGE := 110
 const FIRE_SAFE_GAP := 230.0          # 電腦:對手在這個距離內又能動,就不放火球
@@ -109,6 +118,7 @@ const KIRIN_AFTER := 0.5              # 落雷後收招的時間
 const KIRIN_TRACK_SPEED := 1100.0     # 雷雲追著對手移動的速度
 const KIRIN_WIDTH := 180.0
 const KIRIN_HEIGHT := 760.0
+const KIRIN_LANE_REACH := 50.0        # 落雷在縱深上打得到多遠(以定住時對手腳下的地面為中心)
 const KIRIN_DAMAGE := 340
 const KIRIN_STUN := 2.0               # 雷槍、落雷各麻痺這麼久
 const KIRIN_CLOUD_HEIGHT := 455.0     # 雷雲在地面上方多高
@@ -137,6 +147,11 @@ const CAGE_CAST := 0.45
 const CAGE_RELEASE := 0.25
 const CAGE_DURATION := 5.0
 const CAGE_HALF_WIDTH := 240.0        # 小白蛇散開後左右各佔這麼寬
+const CAGE_LANE_REACH := 45.0         # 縱深上往裡、往外各佔這麼寬(站在這之外就踩不到,可以繞過去)
+# 小白蛇鋪成前後三排,由裡往外畫。數字是每一排的圖(對齊點在底邊,蛇畫在它上面約 40 像素內)在縱深上的位置,
+# 乘上 CAGE_LANE_REACH:三排合起來剛好蓋住踩得到的範圍
+const CAGE_ROWS: Array[float] = [-0.1, 0.45, 1.0]
+const CAGE_MAIN_ROW := 1               # 鋪滿全寬的那一排;其他排少一塊、錯開半塊
 const CAGE_SPREAD_TIME := 0.5         # 散開到全寬的時間
 const CAGE_HOLD := 3.0                # 被纏住多久
 const CAGE_MELT := 0.4                # 融化消失的時間
@@ -159,8 +174,7 @@ var _kirin_punch_move: AttackData
 var _bite_move: AttackData
 var _bite_slash_move: AttackData
 
-var _kunai: Array[Dictionary] = []   # 飛行中的苦無:{node, velocity, time}
-var _floor_y := 0.0                  # 最近一次站在地上時的高度(苦無飛到這裡就落地)
+var _kunai: Array[Dictionary] = []   # 飛行中的苦無:{node, velocity, time, ground(丟出去時腳下的地面:它飛在這條線上)}
 
 var _iai_from := 0.0
 var _iai_to := 0.0
@@ -178,9 +192,10 @@ var _spear_time := 0.0
 var _spear_hit := false
 var _spear_from := Vector2.ZERO
 var _spear_to := Vector2.ZERO
+var _spear_ground := 0.0             # 雷槍射出去時腳下的地面(雷槍在這條線上)
 var _spear_node: Node2D              # 手上的雷電,射出後換成雷槍
 
-var _fires: Array[Dictionary] = []   # 飛行中的火球:{node, direction, time}
+var _fires: Array[Dictionary] = []   # 飛行中的火球:{node, direction, time, ground(放出來時腳下的地面)}
 var _followup_time := 0.0            # 火球碰到對手後,還剩幾秒可以按普攻瞬身追擊
 var _burn_time := 0.0
 var _burn_timer := 0.0
@@ -190,6 +205,7 @@ var _kirin := Kirin.NONE
 var _kirin_time := 0.0
 var _kirin_punch_hit := false
 var _kirin_x := 0.0
+var _kirin_ground := 0.0             # 落雷打在哪一條線上(雷雲追著對手的縱深,定住之後不再變)
 var _kirin_locked := false
 var _kirin_falling := false          # 龍形的雷電已經開始往下落
 var _kirin_beam: Node2D
@@ -205,11 +221,13 @@ var _bite_time := 0.0
 var _bite_length := 0.0              # 白蛇目前伸出去多長
 var _bite_from := 0.0                # 被拉過去之前站的位置
 var _bite_to := 0.0
+var _bite_from_ground := 0.0         # 被拉過去之前、之後腳下的地面(咬中後連縱深一起拉到對手那條線)
+var _bite_to_ground := 0.0
 var _bite_clip: Control              # 只露出伸出去那一段蛇身
 var _bite_head: Node2D
 var _cage_time := 0.0
 var _cage_age := 0.0
-var _cage_position := Vector2.ZERO   # 小白蛇散開的中心(地面上)
+var _cage_position := Vector2.ZERO   # 小白蛇散開的中心(地面上;y 就是放出來那一刻腳下的地面)
 var _cage_node: Node2D
 var _wrap_time := 0.0                # 對手被白蛇纏住還剩幾秒(只管特效)
 var _wrap_node: Node2D
@@ -259,7 +277,7 @@ func _build_moves() -> void:
 	# 收刀時發作的斬擊:連段的收尾,把對手打倒
 	_iai_cut_move = AttackData.make(IAI_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(150, -430), 0.0, true, 0.0)
 
-	# 千鳥:衝過去一掌打穿,把人轟到場邊。可以防禦
+	# 千鳥:衝過去一掌打穿,把人轟到場邊
 	_chidori_move = _remote(CHIDORI_DAMAGE, Vector2(850, -380), 0.0, true)
 	_chidori_move.tumbles = true
 	# 千鳥雷槍:先一腳踢上空中,再用雷槍刺上去
@@ -267,9 +285,9 @@ func _build_moves() -> void:
 	_spear_kick_move.builds_energy = false
 	_spear_kick_move.color = Color(LIGHTNING_COLOR, 0.8)
 	_spear_move = _remote(SPEAR_DAMAGE, Vector2(320, -520), 0.0, true)
-	# 豪火球:可以防禦;確實打中才會燒起來
+	# 豪火球:確實打中(沒被無下限這類效果擋下)才會燒起來
 	_fire_move = _remote(FIRE_DAMAGE, Vector2(260, 0), 0.45)
-	# 麒麟的第一拳:把對手打飛到遠處。可以防禦(被防住就收招退氣)
+	# 麒麟的第一拳:把對手打飛到遠處(沒打中就收招退氣)
 	_kirin_punch_move = AttackData.make(KIRIN_PUNCH_DAMAGE, 0.09, 0.10, 0.08, Vector2(72, -66), Vector2(124, 72), Vector2(1000, -360), 0.0, true, 220.0)
 	_kirin_punch_move.builds_energy = false
 	_kirin_punch_move.color = Color(LIGHTNING_COLOR, 0.8)
@@ -306,14 +324,11 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_followup_time = 0.0
 	_snake = 0.0
 	super(spawn_position, spawn_facing)
-	_floor_y = spawn_position.y
 	_emit_snake()
 
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
 	_followup_time = maxf(_followup_time - delta, 0.0)
 	_tick_iai()
 	_tick_kunai(delta)
@@ -372,7 +387,7 @@ func _in_normal_chain() -> bool:
 
 ## 千鳥雷槍(或蛇咬)要站在地上、還在前四段的時候才接得出來。
 func _can_spear() -> bool:
-	return _in_normal_chain() and _combo_step < THROW_STEP and is_on_floor()
+	return _in_normal_chain() and _combo_step < THROW_STEP and on_ground()
 
 
 ## 普通攻擊的前四段任何時候都可以按招式一(千鳥雷槍;大蛇之力滿了是蛇咬),不必等打中。
@@ -433,11 +448,11 @@ func _check_hits() -> void:
 		super()
 
 
-## 普通攻擊打中(沒被防住)會累積大蛇之力;麒麟的那一拳要記下有沒有把人打飛。
+## 普通攻擊打中會累積大蛇之力;麒麟的那一拳要記下有沒有把人打飛。
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 	if move == _kirin_punch_move:
 		_kirin_punch_hit = target == opponent and target.state == State.LAUNCHED
-	elif (move in _ground_moves or move == _air_move) and target.state != State.GUARD:
+	elif move in _ground_moves or move == _air_move:
 		_add_snake(SNAKE_PER_HIT)
 
 
@@ -456,32 +471,34 @@ func _end_attack() -> void:
 	super()
 
 
-## 往斜下方丟苦無。對手在前方時會稍微瞄準他的身體。
+## 往斜下方丟苦無。對手在前方、又在同一條線上時會稍微瞄準他的身體。
+## 苦無飛在丟出去那一刻自己腳下的那條線上(對手往裡、往外走開就丟不中),飛到那條線的地面就插進去。
 func _throw_kunai() -> void:
 	Sfx.play("kunai")
 	var hand := global_position + Vector2(KUNAI_HAND.x * facing, KUNAI_HAND.y)
 	var angle := KUNAI_ANGLE
-	if opponent != null:
-		var to := opponent.global_position + CHEST - hand
+	if opponent != null and lane_hits(opponent):
+		var to := _on_my_lane(opponent) + CHEST - hand
 		if to.x * facing > 20.0:
 			angle = clampf(atan2(to.y, to.x * facing), KUNAI_ANGLE_MIN, KUNAI_ANGLE_MAX)
 	var direction := Vector2(facing * cos(angle), sin(angle))
 	var node := _sheet_prop(KUNAI_FX_DIR, "kunai", Vector2(44, 10), BLADE_COLOR)
 	node.global_position = hand
 	node.rotation = direction.angle()
-	_kunai.append({"node": node, "velocity": direction * KUNAI_SPEED, "time": KUNAI_LIFETIME})
+	_kunai.append({"node": node, "velocity": direction * KUNAI_SPEED, "time": KUNAI_LIFETIME, "ground": ground_y})
 
 
 func _tick_kunai(delta: float) -> void:
 	for kunai: Dictionary in _kunai.duplicate():
 		var node: Node2D = kunai.node
+		var lane: float = kunai.ground
 		kunai.time -= delta
 		node.position += kunai.velocity * delta
-		if _rect_hits_opponent(node.global_position, KUNAI_SIZE):
+		if _rect_hits_opponent(node.global_position, KUNAI_SIZE, lane):
 			if _land(_kunai_move):
 				_add_snake(SNAKE_PER_HIT)
 			_remove_kunai(kunai)
-		elif kunai.time <= 0.0 or node.global_position.y >= _floor_y - 4.0:
+		elif kunai.time <= 0.0 or node.global_position.y >= lane - 4.0:
 			_remove_kunai(kunai)  # 插進地面
 
 
@@ -496,7 +513,8 @@ func _clear_kunai() -> void:
 	_kunai.clear()
 
 
-## 第六段開始:決定要衝到哪裡。對手在前方不遠就衝到他身後,否則往前衝一段固定的距離。
+## 第六段開始:決定要衝到哪裡。對手在前方不遠、又在同一條線上就衝到他身後,否則往前衝一段固定的距離。
+## 衝刺只走自己那條線(普通攻擊共用的縱深微調 _lane_assist 照常):對手往裡、往外走開就砍不到。
 func _begin_iai() -> void:
 	_iai_started = false
 	_iai_dashed = false
@@ -506,7 +524,7 @@ func _begin_iai() -> void:
 	_iai_to = _iai_from + facing * IAI_WHIFF_DISTANCE
 	if opponent != null:
 		var ahead := (opponent.global_position.x - _iai_from) * facing
-		if ahead > 0.0 and ahead < IAI_RANGE:
+		if ahead > 0.0 and ahead < IAI_RANGE and lane_hits(opponent):
 			_iai_to = opponent.global_position.x + facing * IAI_PASS
 	_iai_to = clampf(_iai_to, arena_min_x, arena_max_x)
 	velocity.x = 0.0
@@ -537,13 +555,13 @@ func _tick_iai() -> void:
 				_add_snake(SNAKE_PER_HIT)
 
 
-## 衝刺的路線有沒有穿過對手的身體。
+## 衝刺的路線有沒有穿過對手的身體(要在同一條線上;高低用各自離地的高度比)。
 func _iai_passed_opponent() -> bool:
-	if opponent == null or opponent.is_invulnerable():
+	if opponent == null or opponent.is_invulnerable() or not lane_hits(opponent):
 		return false
 	var x := opponent.global_position.x
 	return x >= minf(_iai_from, _iai_to) - 20.0 and x <= maxf(_iai_from, _iai_to) + 20.0 \
-			and absf(opponent.global_position.y - global_position.y) < 130.0
+			and absf(opponent.height() - height()) < 130.0
 
 
 ## 衝刺留下的一道刀光。
@@ -572,7 +590,7 @@ func _start_chidori() -> void:
 	_place_chidori()
 
 
-## 雷電聚好了:轉向對手,衝出去。
+## 雷電聚好了:轉向對手,衝出去。衝的是自己腳下這條線,途中只會慢慢往對手的縱深修正。
 func _release_chidori() -> void:
 	if _chidori != Chidori.CHARGE:
 		return
@@ -596,6 +614,9 @@ func _tick_chidori(delta: float) -> void:
 			_chidori_node.scale = Vector2.ONE * lerpf(0.25, CHIDORI_ART_SCALE, clampf(_state_time / CHIDORI_CHARGE, 0.0, 1.0))
 		Chidori.RUSH:
 			velocity.x = facing * CHIDORI_RUSH_SPEED
+			# 看準了才衝出去,途中只能小幅修正:對手趁凝聚時走開、或一直往旁邊走,就追不上
+			if opponent != null:
+				lane_toward(opponent.ground_y, CHIDORI_LANE_TRACK * delta)
 			_chidori_time -= delta
 			if _rect_hits_opponent(_chidori_point(), CHIDORI_SIZE):
 				_chidori_strike()
@@ -604,7 +625,7 @@ func _tick_chidori(delta: float) -> void:
 	_place_chidori()
 
 
-## 千鳥打在對手身上(被防禦住也算碰到,衝刺到此為止)。
+## 千鳥打在對手身上(就算被無下限這類效果擋下也算碰到,衝刺到此為止)。
 func _chidori_strike() -> void:
 	var at := opponent.global_position + CHEST
 	opponent.take_hit(_chidori_move, self)
@@ -657,13 +678,15 @@ func _start_spear() -> void:
 
 
 ## 射出雷槍。對手被踢到空中的話就瞄準他,否則往固定的斜上方射。
+## 雷槍只在自己腳下這條線上:瞄準、判定都把對手換算到這條線上(高低用離地的高度),不在這條線上的人刺不到。
 func _fire_spear() -> void:
 	if _spear != Spear.CHARGE:
 		return
 	var hand := _spear_hand()
 	var angle := SPEAR_ANGLE
-	if opponent != null and not opponent.is_on_floor():
-		var to := opponent.global_position + CHEST - hand
+	_spear_ground = ground_y
+	if opponent != null and not opponent.on_ground() and lane_hits(opponent):
+		var to := _on_my_lane(opponent) + CHEST - hand
 		if to.x * facing > -30.0:
 			angle = clampf(atan2(-to.y, maxf(to.x * facing, 1.0)), SPEAR_ANGLE_MIN, SPEAR_ANGLE_MAX)
 	var direction := Vector2(facing * cos(angle), -sin(angle))
@@ -699,12 +722,12 @@ func _tick_spear(delta: float) -> void:
 			_spear_node.scale = Vector2.ONE * lerpf(0.3, 0.55, clampf(_state_time / SPEAR_CHARGE, 0.0, 1.0))
 		return
 	# 雷槍停留的這段時間裡碰到對手就算刺中(只算一次)
-	if not _spear_hit and opponent != null and not opponent.is_invulnerable():
-		var chest := opponent.global_position + CHEST
+	if not _spear_hit and opponent != null and not opponent.is_invulnerable() and lane_hits(opponent, LANE_REACH, _spear_ground):
+		var chest := _on_my_lane(opponent, _spear_ground) + CHEST
 		if chest.distance_to(Geometry2D.get_closest_point_to_segment(chest, _spear_from, _spear_to)) <= SPEAR_REACH:
 			_spear_hit = true
 			opponent.take_hit(_spear_move, self)
-			_spawn_sheet_effect(FX_DIR, "zap", chest)
+			_spawn_sheet_effect(FX_DIR, "zap", opponent.global_position + CHEST)
 	_spear_time -= delta
 	if _spear_time <= 0.0:
 		_clear_spear()
@@ -727,12 +750,13 @@ func _start_fire() -> void:
 	_start_cast(FIRE_CAST, FIRE_RELEASE, _release_fire, "fire")
 
 
+## 火球沿著放出來那一刻腳下的那條線直飛(不會轉彎):往裡或往外走開就閃得掉。
 func _release_fire() -> void:
 	Sfx.play("fireball")
 	var node := _sheet_prop(FX_DIR, "fireball", Vector2(FIRE_SIZE.x, FIRE_SIZE.x), FIRE_COLOR)
 	node.global_position = global_position + Vector2(FIRE_MOUTH.x * facing, FIRE_MOUTH.y)
 	node.scale = Vector2(facing, 1.0) * FIRE_ART_SCALE
-	_fires.append({"node": node, "direction": facing, "time": FIRE_LIFETIME})
+	_fires.append({"node": node, "direction": facing, "time": FIRE_LIFETIME, "ground": ground_y})
 
 
 func _tick_fires(delta: float) -> void:
@@ -740,8 +764,8 @@ func _tick_fires(delta: float) -> void:
 		var node: Node2D = fire.node
 		fire.time -= delta
 		node.position.x += fire.direction * FIRE_SPEED * delta
-		if _rect_hits_opponent(node.global_position, FIRE_SIZE):
-			# 火球在對手身上炸開;確實打中(沒被防住)才會燒起來。碰到就可以瞬身追擊
+		if _rect_hits_opponent(node.global_position, FIRE_SIZE, fire.ground, FIRE_LANE_REACH):
+			# 火球在對手身上炸開;確實打中(沒被無下限這類效果擋下)才會燒起來。碰到就可以瞬身追擊
 			_spawn_effect("blast", node.global_position, _bright(FIRE_COLOR, 1.5), 0.5)
 			if _land(_fire_move):
 				_ignite()
@@ -762,7 +786,8 @@ func _clear_fires() -> void:
 	_fires.clear()
 
 
-## 火球剛碰到對手、又按了普攻:瞬身到對手面前,從普通攻擊的第四段接下去。有發動就回傳 true。
+## 火球剛碰到對手、又按了普攻:瞬身到對手面前(換到他那條線上,站在地面),從普通攻擊的第四段接下去。
+## 有發動就回傳 true。
 func _try_fire_followup() -> bool:
 	if _followup_time <= 0.0 or opponent == null or opponent.state == State.KO or not _pressed("attack"):
 		return false
@@ -772,7 +797,8 @@ func _try_fire_followup() -> bool:
 	var side := int(signf(opponent.global_position.x - global_position.x))
 	if side == 0:
 		side = facing
-	global_position = Vector2(clampf(opponent.global_position.x - side * FOLLOWUP_GAP, arena_min_x, arena_max_x), _floor_y)
+	join_lane(opponent)
+	global_position = Vector2(clampf(opponent.global_position.x - side * FOLLOWUP_GAP, arena_min_x, arena_max_x), ground_y)
 	velocity = Vector2.ZERO
 	facing = side
 	_appear_effect(LIGHTNING_COLOR)
@@ -830,7 +856,7 @@ func _start_super() -> void:
 	_start_attack(_kirin_punch_move, SPECIAL_STEP)
 
 
-## 那一拳沒打中(揮空、被防禦、被打斷):收招,退回 4 格氣。
+## 那一拳沒打中(揮空、對手不在同一條線上、被打斷):收招,退回 4 格氣。
 func _refund_kirin() -> void:
 	_kirin = Kirin.NONE
 	_set_energy(energy + KIRIN_REFUND)
@@ -849,19 +875,21 @@ func _fire_kirin_spear() -> void:
 		return
 	var hand := global_position + Vector2(KIRIN_REACH_HAND.x * facing, KIRIN_REACH_HAND.y)
 	var target := hand + Vector2(facing * 500.0, -60.0)
-	if opponent != null:
+	# 對手剛被那一拳打飛,還在同一條線上(被打飛的人不會換線);萬一不在了就往正前方射、刺不中
+	var aimed := opponent != null and lane_hits(opponent)
+	if aimed:
 		target = opponent.global_position + CHEST
 	var direction := (target - hand).normalized() if hand.distance_to(target) > 1.0 else Vector2(facing, 0)
 	_kirin_beam = _make_beam(hand, direction, clampf(hand.distance_to(target) + 70.0, 260.0, 1200.0))
 	_kirin_time = KIRIN_SPEAR_TIME
 	Sfx.play("thunder")
 	screen_shake.emit(8.0)
-	if opponent != null and not opponent.is_invulnerable():
+	if aimed and not opponent.is_invulnerable():
 		_spawn_sheet_effect(FX_DIR, "zap", target)
 		_paralyse(KIRIN_SPEAR_DAMAGE)
 
 
-## 第三步:舉手蓄力,雷雲聚在對手頭上。
+## 第三步:舉手蓄力,雷雲聚在對手頭上(連縱深一起:落雷打的是對手腳下那條線)。
 func _begin_kirin_charge() -> void:
 	_drop(_kirin_beam)
 	_kirin_beam = null
@@ -870,6 +898,7 @@ func _begin_kirin_charge() -> void:
 	_kirin_locked = false
 	_kirin_falling = false
 	_kirin_x = opponent.global_position.x if opponent != null else global_position.x + facing * 300.0
+	_kirin_ground = opponent.ground_y if opponent != null else ground_y
 	_cast_anim = "kirin"
 	# 頭頂的雷雲:畫在角色後面,跟著對手移動
 	_kirin_cloud = _sheet_prop(FX_DIR, "cloud", Vector2(300, 90), Color(0.2, 0.2, 0.35, 0.8))
@@ -902,9 +931,10 @@ func _tick_kirin(delta: float) -> void:
 		Kirin.CHARGE:
 			_kirin_time -= delta
 			if not _kirin_locked:
-				# 雷雲追著對手;落雷前才定住,並在地上亮出預兆
+				# 雷雲追著對手(左右和縱深都追);落雷前才定住,並在地上亮出預兆
 				if opponent != null:
 					_kirin_x = move_toward(_kirin_x, opponent.global_position.x, KIRIN_TRACK_SPEED * delta)
+					_kirin_ground = move_toward(_kirin_ground, opponent.ground_y, KIRIN_TRACK_SPEED * delta)
 				if _kirin_time <= KIRIN_LOCK:
 					_kirin_locked = true
 					_kirin_warning = _spawn_rect(Vector2(KIRIN_WIDTH, KIRIN_HEIGHT), Color(LIGHTNING_COLOR, 0.2), _kirin_center(), -1)
@@ -925,7 +955,7 @@ func _tick_kirin(delta: float) -> void:
 func _drop_kirin() -> void:
 	_cast_anim = "kirin_down"
 	Sfx.play("kirin")
-	if _spawn_sheet_effect(FX_DIR, "kirin", Vector2(_kirin_x, _floor_y)) != null:
+	if _spawn_sheet_effect(FX_DIR, "kirin", Vector2(_kirin_x, _kirin_ground)) != null:
 		return
 	# 沒有點陣圖時:一道白色的光柱
 	var bolt := _spawn_rect(Vector2(60, KIRIN_HEIGHT), Color.WHITE, _kirin_center(), 3)
@@ -934,13 +964,14 @@ func _drop_kirin() -> void:
 	tween.tween_callback(bolt.queue_free)
 
 
-## 龍頭咬到地面。防禦擋不住;被打中的對手受到傷害並再麻痺一次。
+## 龍頭咬到地面。被打中的對手受到傷害並再麻痺一次。
+## 範圍是定住的那個位置、那條線:左右 KIRIN_WIDTH,縱深上 KIRIN_LANE_REACH 以內(定住後走得出去就閃得掉)。
 func _strike_kirin() -> void:
 	_kirin = Kirin.AFTER
 	_cast_duration = _state_time + KIRIN_AFTER
 	_free_kirin_props(true)
 	screen_shake.emit(20.0)
-	if _rect_hits_opponent(_kirin_center(), Vector2(KIRIN_WIDTH, KIRIN_HEIGHT)):
+	if _rect_hits_opponent(_kirin_center(), Vector2(KIRIN_WIDTH, KIRIN_HEIGHT), _kirin_ground, KIRIN_LANE_REACH):
 		_paralyse(KIRIN_DAMAGE)
 
 
@@ -956,14 +987,14 @@ func _paralyse(damage: int) -> void:
 		_shock_node.scale = Vector2.ONE * 0.6
 
 
-## 落雷範圍的中心(一根從地面往上的柱子)。
+## 落雷範圍的中心(一根從落雷那條線的地面往上的柱子)。
 func _kirin_center() -> Vector2:
-	return Vector2(_kirin_x, _floor_y - KIRIN_HEIGHT / 2.0)
+	return Vector2(_kirin_x, _kirin_ground - KIRIN_HEIGHT / 2.0)
 
 
 func _place_kirin() -> void:
 	if is_instance_valid(_kirin_cloud):
-		_kirin_cloud.global_position = Vector2(_kirin_x, _floor_y - KIRIN_CLOUD_HEIGHT)
+		_kirin_cloud.global_position = Vector2(_kirin_x, _kirin_ground - KIRIN_CLOUD_HEIGHT)
 	if is_instance_valid(_kirin_hand):
 		_kirin_hand.global_position = global_position + Vector2(KIRIN_HAND.x * facing, KIRIN_HAND.y)
 
@@ -1037,11 +1068,11 @@ func _tick_snake(delta: float) -> void:
 	_emit_snake()
 
 
-## 被打中(沒防住)會減少大蛇之力。
+## 被打中會減少大蛇之力。
 func take_hit(move: AttackData, attacker: Fighter) -> void:
 	var before := health
 	super(move, attacker)
-	if health < before and state != State.GUARD:
+	if health < before:
 		_add_snake(-SNAKE_LOSS_PER_HIT)
 
 
@@ -1063,7 +1094,7 @@ func _start_bite() -> void:
 	_start_cast(10.0, BITE_REACH, _release_bite, "reach")
 
 
-## 手變成白蛇射出去。
+## 手變成白蛇射出去。白蛇只往正前方伸(自己腳下這條線):對手往裡、往外走開就咬不到。
 func _release_bite() -> void:
 	if _bite != Bite.REACH:
 		return
@@ -1101,19 +1132,22 @@ func _tick_bite(delta: float) -> void:
 			_bite_length = minf(_bite_length + BITE_SPEED * delta, BITE_RANGE)
 			if _rect_hits_opponent(_bite_point(), BITE_SIZE):
 				if _land(_bite_move):
-					# 咬住了:把自己拉過去
+					# 咬住了:把自己拉過去(連縱深一起,拉到對手那條線上,那一刀才砍得到)
 					_bite = Bite.PULL
 					_bite_time = 0.0
 					_bite_from = global_position.x
 					_bite_to = clampf(opponent.global_position.x - facing * BITE_GAP, arena_min_x, arena_max_x)
+					_bite_from_ground = ground_y
+					_bite_to_ground = opponent.ground_y
 				else:
-					_bite = Bite.RETRACT  # 被防住:白蛇縮回來
+					_bite = Bite.RETRACT  # 沒咬住(被無下限這類效果擋下):白蛇縮回來
 			elif _bite_length >= BITE_RANGE:
 				_bite = Bite.RETRACT
 		Bite.PULL:
 			_bite_time += delta
 			var progress := clampf(_bite_time / BITE_PULL_TIME, 0.0, 1.0)
 			global_position.x = lerpf(_bite_from, _bite_to, progress)
+			set_lane(lerpf(_bite_from_ground, _bite_to_ground, progress))
 			velocity.x = 0.0
 			if opponent != null:
 				_bite_length = maxf((opponent.global_position.x - _bite_hand().x) * facing, 0.0)
@@ -1137,7 +1171,8 @@ func _tick_bite(delta: float) -> void:
 func _bite_slash() -> void:
 	_spawn_effect("slash", global_position, _bright(BLADE_COLOR, 1.2), 1.1, facing < 0, 0.0, true)
 	Sfx.play("slash")
-	if opponent != null and not opponent.is_invulnerable() and absf(opponent.global_position.x - global_position.x) < 170.0:
+	if opponent != null and not opponent.is_invulnerable() and lane_hits(opponent) \
+			and absf(opponent.global_position.x - global_position.x) < 170.0:
 		opponent.take_hit(_bite_slash_move, self)
 	_end_bite(BITE_RECOVERY)
 
@@ -1188,30 +1223,36 @@ func _start_cage() -> void:
 
 
 ## 小白蛇從腳邊往兩側的地面散開。放出去之後就算佐助被打也會留在場上。
+## 鋪在放出來那一刻腳下的那條線上,縱深上往裡、往外各佔 CAGE_LANE_REACH(畫成前後幾排)。
 func _release_cage() -> void:
 	_clear_cage(false)
 	_cage_time = CAGE_DURATION
 	_cage_age = 0.0
-	_cage_position = Vector2(global_position.x, _floor_y)
+	_cage_position = Vector2(global_position.x, ground_y)
 	_cage_node = Node2D.new()
-	_cage_node.z_index = 1
+	# 鋪在地上的東西:畫在所有角色後面(地面的圖上面),人才不會被踩在腳下的蛇蓋住
+	_cage_node.z_as_relative = false
+	_cage_node.z_index = -2
 	get_parent().add_child(_cage_node)
 	_cage_node.global_position = _cage_position
 	var tiles := int(ceil(CAGE_HALF_WIDTH / CAGE_TILE))
-	for index in range(-tiles + 1, tiles):
-		var tile := _sheet_sprite(FX_DIR, "snakelets")
-		if tile == null:
-			break
-		tile.position = Vector2(index * CAGE_TILE, 0)
-		tile.flip_h = index % 2 != 0
-		_cage_node.add_child(tile)
+	for row in CAGE_ROWS.size():
+		# 中間那一排鋪滿全寬;裡面、外面的兩排錯開半塊、少一塊,整片看起來是橢圓的一攤
+		var edge := row != CAGE_MAIN_ROW
+		for index in range(-tiles + 1, tiles - 1 if edge else tiles):
+			var tile := _sheet_sprite(FX_DIR, "snakelets")
+			if tile == null:
+				break
+			tile.position = Vector2((index + (0.5 if edge else 0.0)) * CAGE_TILE, CAGE_ROWS[row] * CAGE_LANE_REACH)
+			tile.flip_h = (index + row) % 2 != 0
+			_cage_node.add_child(tile)
 	if _cage_node.get_child_count() == 0:
-		# 沒有點陣圖時:地上一條淡淡的白色
+		# 沒有點陣圖時:地上一片淡淡的白色
 		var strip := ColorRect.new()
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		strip.color = Color(SNAKE_WHITE, 0.6)
-		strip.size = Vector2(CAGE_HALF_WIDTH * 2.0, 10)
-		strip.position = Vector2(-CAGE_HALF_WIDTH, -10)
+		strip.size = Vector2(CAGE_HALF_WIDTH * 2.0, CAGE_LANE_REACH * 2.0)
+		strip.position = Vector2(-CAGE_HALF_WIDTH, -CAGE_LANE_REACH)
 		_cage_node.add_child(strip)
 	_cage_node.scale.x = 0.1
 
@@ -1242,12 +1283,12 @@ func _tick_cage(delta: float) -> void:
 		_clear_cage(true)  # 時間到:小白蛇融化
 
 
-## 對手是不是踩在小白蛇上(站在地上、在範圍內、不是無敵)。
+## 對手是不是踩在小白蛇上(站在地上、左右和縱深都在範圍內、不是無敵)。跳過去、或從旁邊的線繞過去都不會被纏住。
 func _cage_catches_opponent(half_width: float) -> bool:
-	if opponent == null or opponent.is_invulnerable() or not opponent.is_on_floor():
+	if opponent == null or opponent.is_invulnerable() or not opponent.on_ground():
 		return false
 	return absf(opponent.global_position.x - _cage_position.x) <= half_width + BODY_SIZE.x / 2.0 \
-			and absf(opponent.global_position.y - _cage_position.y) < 24.0
+			and lane_hits(opponent, CAGE_LANE_REACH, _cage_position.y)
 
 
 ## 收掉地上的小白蛇。melt 為 true 時慢慢融化,否則馬上消失。
@@ -1290,6 +1331,12 @@ func _drop(node: Node) -> void:
 		node.queue_free()
 
 
+## target 腳底的位置,換算到某一條線(lane 是那條線的地面,不給就是自己腳下的)上:
+## 左右不變,高低只看他離自己地面多高。瞄準、判定「只打一條線」的招式時用,才不會把縱深差當成高低差。
+func _on_my_lane(target: Fighter, lane: float = NAN) -> Vector2:
+	return Vector2(target.global_position.x, (ground_y if is_nan(lane) else lane) - target.height())
+
+
 # ---------- 電腦操作 ----------
 
 ## 招式一:大蛇之力滿了是蛇咬(白蛇伸得到的距離內);否則是千鳥(氣夠、衝刺打得到的距離內)。
@@ -1301,9 +1348,9 @@ func ai_skill_range() -> float:
 	return CHIDORI_RUSH_SPEED * CHIDORI_RUSH_TIME + CHIDORI_HAND.x
 
 
-## 普通攻擊打到一半:有氣就接千鳥雷槍,大蛇之力滿了就接蛇咬。
+## 普通攻擊打到一半:有氣就接千鳥雷槍,大蛇之力滿了就接蛇咬。兩招都只打自己這條線,對手不在線上就不接。
 func ai_combo_skill() -> bool:
-	return (snake_full() or energy >= SPEAR_COST) and _can_spear()
+	return (snake_full() or energy >= SPEAR_COST) and _can_spear() and opponent != null and lane_hits(opponent)
 
 
 func ai_skill2_ready() -> bool:
@@ -1320,7 +1367,13 @@ func ai_skill2_range() -> float:
 	return FIRE_SPEED * FIRE_LIFETIME
 
 
-## 火球剛打到人:按普攻瞬身追擊。
+## 招式二在縱深上打得到多遠:蛇籠是鋪在地上的一片;豪火球比一般招式寬一點(留一點餘裕,免得對手動一下就擦過去)。
+## 招式一(千鳥、蛇咬)、麒麟的那一拳都是預設的 LANE_REACH,不用覆寫。
+func ai_skill2_lane() -> float:
+	return CAGE_LANE_REACH if snake_full() else FIRE_LANE_REACH - 10.0
+
+
+## 火球剛打到人:按普攻瞬身追擊(會換到對手那條線上,不用先對齊)。
 func ai_wants_attack() -> bool:
 	return _followup_time > 0.0 and state in [State.IDLE, State.MOVE, State.CAST]
 
@@ -1334,19 +1387,21 @@ func _ai_save_chance() -> float:
 	return 0.4
 
 
-## 氣滿了、對手就在拳頭打得到的地方(站著、沒在防禦)才放麒麟。
+## 氣滿了、對手就在拳頭打得到的地方(站在地上)才放麒麟。
+## 這裡只看左右的距離:縱深還沒對上的話,電腦會先照 ai_super_lane(預設 LANE_REACH,那一拳的範圍)對齊再出拳。
 func ai_wants_super() -> bool:
 	if energy < KIRIN_COST or _kirin != Kirin.NONE or opponent == null or opponent.is_invulnerable():
 		return false
 	var ahead := (opponent.global_position.x - global_position.x) * facing
-	return ahead > 0.0 and ahead < KIRIN_PUNCH_RANGE and opponent.is_on_floor() and opponent.state != State.GUARD
+	return ahead > 0.0 and ahead < KIRIN_PUNCH_RANGE and opponent.on_ground()
 
 
-## 已經定住位置、即將落下的麒麟,讓電腦對手知道要閃。
+## 已經定住位置、即將落下的麒麟,讓電腦對手知道要閃(只打定住的那條線附近:往裡或往外走出去)。
 func ai_hazards() -> Array[Dictionary]:
 	var hazards: Array[Dictionary] = []
 	if _kirin == Kirin.CHARGE and _kirin_locked:
-		hazards.append({"x": _kirin_x, "half_width": KIRIN_WIDTH / 2.0, "time": maxf(_kirin_time, 0.0)})
+		hazards.append({"x": _kirin_x, "half_width": KIRIN_WIDTH / 2.0, "time": maxf(_kirin_time, 0.0),
+				"ground": _kirin_ground, "reach": KIRIN_LANE_REACH})
 	return hazards
 
 

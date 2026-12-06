@@ -3,7 +3,7 @@ extends Fighter
 ## 以波風湊為藍本的角色(火影忍者)。氣量上限是 5 格(在 minato.tscn 設定 max_energy = 500)。
 ##
 ## 「飛雷神」狀態
-##   苦無或大招的斬擊確實打中對手(被防禦住不算)時,對手身上會留下飛雷神的術式。
+##   苦無或大招的斬擊確實打中對手時,對手身上會留下飛雷神的術式。
 ##   術式不會自己消失,要等被下面的招式用掉,或是回合重新開始。
 ##   對手身上有術式時,招式一、招式二會變成強化版;對手倒地或無敵時放的是一般版,術式會留著。
 ## 普通攻擊(五段)
@@ -17,11 +17,16 @@ extends Fighter
 ##   瞬身踢(skill,1 格):瞬身到前方一段距離,抬腳往上踢。
 ##     對手有術式:改為瞬身到對手背後往上踢。
 ##     踢中之後 0.5 秒內按招式二(再花 1 格):瞬身到對手上方,凝聚螺旋丸往下砸。
-##   螺旋丸(上 + skill,1 格):在手中凝聚螺旋丸往前衝,命中後連續傷害再擊飛,破防。
+##   螺旋丸(skill2,1 格):在手中凝聚螺旋丸往前衝,命中後連續傷害再擊飛。
 ##     對手有術式:改為瞬身到對手上方,把螺旋丸往下砸。
-##   飛光連擊閃身二式(下 + special,4 格):往前丟出數枚苦無,接著連續瞬身到每一枚苦無上,
+##   飛光連擊閃身二式(super,4 格):往前丟出數枚苦無,接著連續瞬身到每一枚苦無上,
 ##     沿途經過的對手會被砍中並留下術式。結束時對手身上有術式的話,立刻叫出影分身架住對手,
 ##     在對手面前凝聚大型螺旋丸推出去,造成大範圍的連續傷害。
+## 縱深(場地有前後)
+##   丟出去的苦無、留在地上的苦無、大招的苦無都留在放出來那一刻的那條線上:對手往裡或往外走開就打不到。
+##   一般版的瞬身踢、螺旋丸也只打自己這條線(螺旋丸衝出去時會稍微往對手那邊偏)。
+##   飛雷神是「瞬身到術式上」:瞬身到地上的苦無,人就到苦無那條線;用掉對手身上的術式
+##   (第五段、強化版的招式、瞬身踢後的下砸、大招的收尾),人就到對手那條線,所以不管縱深差多少都打得到。
 
 const FLASH_COLOR := Color(1.0, 0.86, 0.32)   # 飛雷神:金色的閃光
 const CHAKRA_COLOR := Color(0.45, 0.8, 1.0)   # 螺旋丸
@@ -68,6 +73,7 @@ const BALL_COST := 100
 const BALL_CHARGE := 0.32                     # 凝聚的時間,結束的瞬間衝出去
 const BALL_RUSH_TIME := 0.34
 const BALL_RUSH_SPEED := 820.0
+const BALL_TRACK := 70.0                      # 往前衝的時候,每秒往對手的縱深偏這麼多(偏不了多少:對手走開就衝空)
 const BALL_RECOVERY := 0.28
 const BALL_SIZE := 66.0                       # 螺旋丸的直徑
 const BALL_SIDE := Vector2(32, -62)           # 凝聚時球心的位置(腰側)
@@ -86,6 +92,7 @@ const FLASH_THROW := 0.18                     # 出手丟苦無的時間
 const FLASH_FLY := 0.16                       # 苦無飛到定點的時間
 const FLASH_STEP := 0.10                      # 每次瞬身的間隔
 const FLASH_REACH := 85.0                     # 對手離瞬身的路徑多近算被砍中
+const FLASH_LANE := 40.0                      # 路徑在縱深上砍得到多遠(苦無都落在出招時自己那條線上)
 const FLASH_DAMAGE := 70
 const FLASH_RECOVERY := 0.30
 ## 苦無落點(相對出招位置,x 是相對面向;高度是苦無的高度,也是瞬身後身體中心的位置)。
@@ -105,6 +112,7 @@ const FINISH_FINAL_DAMAGE := 420
 const FINISH_HAND := Vector2(100, -80)        # 大型螺旋丸凝聚完成時球心的位置
 const FINISH_PUSH := 150.0                    # 推出去的距離
 const FINISH_SIZE := Vector2(230, 230)        # 大型螺旋丸的判定範圍
+const FINISH_LANE := 60.0                     # 大型螺旋丸在縱深上打得到多遠(這麼大一顆,前後都捲得進去)
 const BIG_BALL_SIZE := 180.0
 const CLONE_OFFSET := 30.0                    # 影分身站在對手背後這麼遠
 
@@ -129,14 +137,14 @@ var _finish_final_move: AttackData
 
 var _marked := false                # 對手身上有沒有飛雷神的術式
 var _mark_node: Node2D
-var _kunai: Array[Dictionary] = []  # 飛行中的苦無:{node, direction, time}
+var _kunai: Array[Dictionary] = []  # 飛行中的苦無:{node, direction, time, ground};ground 是丟出去那一刻腳下的縱深
 var _health_before_hit := 0         # 這次攻擊判定前對手的血量(用來分辨有沒有確實打中)
 
-var _throw_origin := Vector2.ZERO   # 第四段開始時站的位置:苦無會留在這裡
+var _throw_origin := Vector2.ZERO   # 第四段開始時腳下的地面位置(y 是那一刻的縱深):苦無會留在這裡
 var _throw_planted := false         # 這一次第四段是把苦無留在地上
 var _plant_node: Node2D             # 留在地上的苦無
 var _plant_from := Vector2.ZERO     # 苦無離手的位置
-var _plant_point := Vector2.ZERO    # 苦無插著的地面位置(瞬身過去站的地方)
+var _plant_point := Vector2.ZERO    # 苦無插著的地面位置(瞬身過去站的地方;y 就是苦無那條線的縱深)
 var _plant_age := 0.0
 var _plant_landed := false
 var _slide_from := 0.0
@@ -151,13 +159,14 @@ var _ball_timer := 0.0
 var _ball_hits_left := 0
 var _ball_node: Node2D
 var _ball_hold := Vector2.ZERO      # 連續傷害期間自己停住的位置
+var _ball_ground := 0.0             # 連續傷害期間雙方腳下的縱深(自己已經站到對手那條線上)
 var _victim_hold := Vector2.ZERO    # 連續傷害期間對手被壓住的位置
 
 var _flash := Flash.NONE
 var _flash_time := 0.0
 var _flash_index := 0
 var _flash_from := Vector2.ZERO
-var _flash_floor_y := 0.0
+var _flash_ground := 0.0            # 大招所在的縱深:苦無落在出招時腳下那條線;收尾時換成對手那條線
 var _flash_hold := Vector2.ZERO
 var _flash_holding := false         # 瞬身到空中的苦無上時,要自己停在半空
 var _flash_targets: Array[Vector2] = []
@@ -216,7 +225,7 @@ func _build_moves() -> void:
 	_kick_marked_move = _kick_move.duplicate()
 	_kick_marked_move.damage = KICK_MARKED_DAMAGE
 
-	# 螺旋丸:連續傷害的每一下都破防、不推開對手;最後一擊把人轟到場邊
+	# 螺旋丸:連續傷害的每一下都不推開對手;最後一擊把人轟到場邊
 	_ball_tick_move = _remote(BALL_TICK_DAMAGE, Vector2.ZERO, 0.30)
 	_ball_final_move = _remote(BALL_FINAL_DAMAGE, Vector2(900, -360), 0.0, true)
 	_ball_final_move.tumbles = true
@@ -224,9 +233,8 @@ func _build_moves() -> void:
 	_slam_bounce_move = _remote(SLAM_FINAL_DAMAGE, Vector2(200, -620), 0.0, true)
 	_slam_spike_move = _remote(SLAM_FINAL_DAMAGE, Vector2(120, 1100), 0.0, true)
 
-	# 大招:路徑上的斬擊可以防禦;收尾時對手被影分身架住,擋不了
+	# 大招:路徑上的斬擊要靠走開(離開那條線、或離開路徑)來躲;收尾時對手被影分身架住,躲不了
 	_flash_move = _remote(FLASH_DAMAGE, Vector2.ZERO, 0.60)
-	_flash_move.unblockable = false
 	_finish_tick_move = _remote(FINISH_TICK_DAMAGE, Vector2.ZERO, 0.30)
 	_finish_final_move = _remote(FINISH_FINAL_DAMAGE, Vector2(1000, -420), 0.0, true)
 	_finish_final_move.tumbles = true
@@ -239,11 +247,10 @@ func _blade(damage: int, startup: float, recovery: float, offset: Vector2, hit_s
 	return move
 
 
-## 不經過攻擊框、由招式自己判定命中的攻擊(螺旋丸、大招)。耗氣招式,打中不回氣;預設破防。
+## 不經過攻擊框、由招式自己判定命中的攻擊(螺旋丸、大招)。耗氣招式,打中不回氣。
 func _remote(damage: int, knockback: Vector2, hitstun: float, launches: bool = false) -> AttackData:
 	var move := AttackData.make(damage, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, knockback, hitstun, launches, 0.0)
 	move.builds_energy = false
-	move.unblockable = true
 	return move
 
 
@@ -343,8 +350,8 @@ func _start_attack(move: AttackData, combo_step: int) -> void:
 	_cross_queued = false
 	_throw_planted = false
 	if move == _throw_move:
-		# 往後轉身跳開
-		_throw_origin = global_position
+		# 往後轉身跳開。先記下腳下的地面:苦無留在地上的話就是插在這裡(這條縱深上)
+		_throw_origin = Vector2(global_position.x, ground_y)
 		velocity = Vector2(THROW_HOP.x * facing, THROW_HOP.y)
 	elif move == _cross_move:
 		_attack_anim = "attack5"
@@ -357,20 +364,26 @@ func _start_attack(move: AttackData, combo_step: int) -> void:
 
 
 ## 第五段:用掉術式瞬身到對手背後(對手在空中就出現在同樣的高度),雙苦無斬下去。
+## 飛雷神是瞬身到術式上:對手在哪一條縱深,人就出現在那一條。
 func _start_cross() -> void:
 	_buffer.clear()
 	_clear_mark()
 	_vanish_effect(FLASH_COLOR)
 	_move_behind_opponent(CROSS_BEHIND)
-	global_position.y = opponent.global_position.y
+	_match_height()
 	_appear_effect(FLASH_COLOR)
 	Sfx.play("teleport")
 	_start_attack(_cross_move, CROSS_STEP)
 
 
-## 確實打中(血有掉、沒被防住)之後:第五段與滑行斬會留下術式,瞬身踢開啟接螺旋丸下砸的時機。
+## 瞬身到對手身邊之後(已經站到他那條縱深上):離地的高度也和他一樣,對手在空中就出現在半空。
+func _match_height() -> void:
+	global_position.y = ground_y - maxf(opponent.height(), 0.0)
+
+
+## 確實打中(血有掉)之後:第五段與滑行斬會留下術式,瞬身踢開啟接螺旋丸下砸的時機。
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
-	if target != opponent or target.health >= _health_before_hit or target.state == State.GUARD:
+	if target != opponent or target.health >= _health_before_hit:
 		return
 	if move == _cross_move or move == _slide_move:
 		_apply_mark()
@@ -411,12 +424,13 @@ func _check_hits() -> void:
 	super()
 
 
+## 苦無沿著丟出去那一刻自己腳下的那條線直直飛:之後人跳到哪裡、走到哪裡,苦無都留在那條線上。
 func _throw_kunai() -> void:
 	Sfx.play("kunai")
 	var node := _prop("kunai", Vector2(44, 10), BLADE_COLOR)
 	node.global_position = global_position + Vector2(KUNAI_HAND.x * facing, KUNAI_HAND.y)
 	node.scale.x = facing
-	_kunai.append({"node": node, "direction": facing, "time": KUNAI_LIFETIME})
+	_kunai.append({"node": node, "direction": facing, "time": KUNAI_LIFETIME, "ground": ground_y})
 
 
 func _tick_kunai(delta: float) -> void:
@@ -424,8 +438,8 @@ func _tick_kunai(delta: float) -> void:
 		var node: Node2D = kunai.node
 		kunai.time -= delta
 		node.position.x += kunai.direction * KUNAI_SPEED * delta
-		if _rect_hits_opponent(node.global_position, KUNAI_SIZE):
-			# 確實打中才留下術式;被防禦住的話苦無只是彈開
+		if _rect_hits_opponent(node.global_position, KUNAI_SIZE, kunai.ground):
+			# 確實打中才留下術式(被無下限這類效果擋下就不算)
 			if _land(_kunai_move):
 				_apply_mark()
 			_remove_kunai(kunai)
@@ -454,6 +468,7 @@ func _wants_plant() -> bool:
 
 
 ## 把苦無留在第四段開始時站的地方(人已經往後跳開了)。場上一次只留一把。
+## 苦無插在那一刻腳下的地面上,所以它有自己的縱深(_plant_point.y):之後人走到別條線上,苦無還是在原來那條。
 func _plant_kunai() -> void:
 	_clear_plant()
 	_throw_planted = true
@@ -513,9 +528,11 @@ func _try_recall() -> bool:
 
 
 ## 瞬身到苦無上,面向對手,撿起苦無往前滑。
+## 人會換到苦無那條縱深上(站在苦無插著的地面),滑行斬也就打在那條線上:對手已經走到別條線就砍不到。
 func _start_recall() -> void:
 	_buffer.clear()
 	_vanish_effect(FLASH_COLOR)
+	adopt_ground(_plant_point.y)
 	global_position = _plant_point
 	velocity = Vector2.ZERO
 	_clear_plant()
@@ -573,18 +590,20 @@ func _start_flash_kick() -> void:
 	var empowered := _can_use_mark()
 	_vanish_effect(FLASH_COLOR)
 	if empowered:
-		# 飛雷神:直接出現在對手背後(對手在空中就出現在同樣的高度)
+		# 飛雷神:直接出現在對手背後、他那條縱深上(對手在空中就出現在同樣的高度)
 		_clear_mark()
 		_move_behind_opponent(KICK_BEHIND)
-		global_position.y = opponent.global_position.y
+		_match_height()
 		_callout("飛雷神", FLASH_COLOR)
 	else:
+		# 一般版只是沿著自己這條線往前瞬身:對手往裡或往外走開,就會從他旁邊穿過去、踢空
 		var target_x := global_position.x + facing * KICK_BLINK
-		if opponent != null:
-			# 對手擋在路上:停在他面前,不穿過去
+		if opponent != null and lane_hits(opponent):
+			# 對手擋在路上(縱深差在打得到的範圍內):停在他面前,不穿過去,順便站到他那條線上
 			var ahead := (opponent.global_position.x - global_position.x) * facing
 			if ahead > 0.0 and ahead < KICK_BLINK + KICK_REACH:
 				target_x = global_position.x + facing * maxf(ahead - KICK_REACH, 0.0)
+				join_lane(opponent)
 		global_position.x = clampf(target_x, arena_min_x, arena_max_x)
 		velocity = Vector2.ZERO
 	_appear_effect(FLASH_COLOR)
@@ -612,11 +631,10 @@ func _start_follow_slam() -> void:
 	_ball_slam = true
 	_ball_time = FOLLOW_GATHER
 	_vanish_effect(FLASH_COLOR)
-	_face_opponent()
-	global_position = opponent.global_position + Vector2(-facing * SLAM_HAND.x, -SLAM_HEIGHT)
-	global_position.x = clampf(global_position.x, arena_min_x, arena_max_x)
+	_blink_above_opponent()
 	velocity = Vector2.ZERO
 	_ball_hold = global_position
+	_ball_ground = ground_y
 	_victim_hold = opponent.global_position
 	_appear_effect(FLASH_COLOR)
 	Sfx.play("teleport")
@@ -626,6 +644,15 @@ func _start_follow_slam() -> void:
 	# 這一招沒有「凝聚完成往前衝」的時刻,階段由 _tick_ball 自己推進
 	_start_cast(10.0, INF, _release_ball, "slam")
 	_place_ball()
+
+
+## 瞬身到對手的正上方(螺旋丸剛好壓在他頭上)。先站到他那條縱深上:兩個人腳下是同一塊地面,
+## 砸完之後各自落回同一條線,不會有人掉到別的地方。
+func _blink_above_opponent() -> void:
+	_face_opponent()
+	join_lane(opponent)
+	global_position = opponent.global_position + Vector2(-facing * SLAM_HAND.x, -SLAM_HEIGHT)
+	global_position.x = clampf(global_position.x, arena_min_x, arena_max_x)
 
 
 # ---------- 招式二:螺旋丸 ----------
@@ -655,9 +682,7 @@ func _release_ball() -> void:
 	_clear_mark()
 	_ball_slam = true
 	_vanish_effect(FLASH_COLOR)
-	_face_opponent()
-	global_position = opponent.global_position + Vector2(-facing * SLAM_HAND.x, -SLAM_HEIGHT)
-	global_position.x = clampf(global_position.x, arena_min_x, arena_max_x)
+	_blink_above_opponent()
 	_appear_effect(FLASH_COLOR)
 	Sfx.play("teleport")
 	_callout("飛雷神", FLASH_COLOR)
@@ -671,7 +696,10 @@ func _begin_grind() -> void:
 	_ball_hits_left = BALL_TICKS + 1
 	_ball_timer = 0.0
 	velocity = Vector2.ZERO
+	# 往前衝的版本,撞上的那一刻雙方的縱深可能還差一點:自己站到對手那條線上(對手不動),球才會壓在他身上
+	join_lane(opponent)
 	_ball_hold = global_position
+	_ball_ground = ground_y
 	_victim_hold = opponent.global_position
 	_cast_duration = _state_time + 10.0
 
@@ -697,6 +725,9 @@ func _tick_ball(delta: float) -> void:
 				_begin_grind()
 		Ball.RUSH:
 			velocity.x = facing * BALL_RUSH_SPEED
+			# 沿著自己這條線衝,只會稍微往對手的縱深偏:對手往裡或往外走開就衝空
+			if opponent != null:
+				lane_toward(opponent.ground_y, BALL_TRACK * delta)
 			_ball_time -= delta
 			if _rect_hits_opponent(_ball_point(), Vector2(BALL_SIZE + 24.0, BALL_SIZE + 40.0)):
 				_begin_grind()
@@ -719,9 +750,14 @@ func _tick_ball(delta: float) -> void:
 func _hold_grind() -> void:
 	velocity = Vector2.ZERO
 	if _ball_slam:
+		# 腳下的地面也固定住:這段期間被別的東西拉動縱深的話,人不會留在半空、地面卻跑掉
+		adopt_ground(_ball_ground)
 		global_position = _ball_hold
 	if opponent != null and not opponent.is_immovable():
 		opponent.velocity = Vector2.ZERO
+		# 對手腳下的地面也固定在這條線上(球壓上去的那一格他可能還往裡或往外走了一步):
+		# 人被擺回原位、地面卻換了的話,會變成站在地面底下
+		opponent.adopt_ground(_ball_ground)
 		opponent.global_position = _victim_hold
 
 
@@ -741,7 +777,7 @@ func _grind_hit() -> void:
 func _finish_ball(hit: bool) -> void:
 	var at := _ball_point()
 	if hit and _ball_slam:
-		if opponent.is_on_floor():
+		if opponent.on_ground():
 			# 把人砸進地面再彈起來
 			_spawn_effect("landing", opponent.global_position)
 			opponent.take_hit(_slam_bounce_move, self)
@@ -790,6 +826,8 @@ func _start_super() -> void:
 
 
 ## 把苦無一口氣丟出去,各自飛向自己的落點。
+## 落點都在出手這一刻自己腳下的那條線上(高度是離那塊地面多高):整招就在這條縱深上進行,
+## 對手往裡或往外走開就砍不到。
 func _release_flash() -> void:
 	if _flash != Flash.THROW:
 		return
@@ -797,11 +835,12 @@ func _release_flash() -> void:
 	_flash_time = FLASH_FLY
 	_flash_index = 0
 	_flash_holding = false
-	_flash_floor_y = global_position.y
+	_flash_ground = ground_y
 	_flash_from = global_position + Vector2(KUNAI_HAND.x * facing, KUNAI_HAND.y)
 	Sfx.play("kunai")
+	var feet := Vector2(global_position.x, _flash_ground)
 	for offset in FLASH_POINTS:
-		var target := global_position + Vector2(offset.x * facing, offset.y)
+		var target := feet + Vector2(offset.x * facing, offset.y)
 		target.x = clampf(target.x, arena_min_x + 10.0, arena_max_x - 10.0)
 		_flash_targets.append(target)
 		var node := _prop("kunai", Vector2(44, 10), BLADE_COLOR)
@@ -818,6 +857,8 @@ func _tick_flash(delta: float) -> void:
 		return
 	if _flash_holding:
 		velocity = Vector2.ZERO
+		# 腳下的地面也固定在這一招所在的縱深上(見 _hold_grind 的說明)
+		adopt_ground(_flash_ground)
 		global_position = _flash_hold
 	_flash_time -= delta
 	match _flash:
@@ -849,7 +890,7 @@ func _tick_flash(delta: float) -> void:
 func _flash_step() -> void:
 	var from := global_position + CHEST
 	var to := _flash_targets[_flash_index]
-	# 斬擊在出發的那一刻就算打出去:對手面向他防禦就擋得住,不會因為他穿到背後而變成從背後砍
+	# 斬擊在出發的那一刻就算打出去:對手這時候不在路徑上(或不在這條縱深上)就砍不到
 	if _path_hits_opponent(from, to):
 		_spawn_effect("cut", opponent.global_position + CHEST, _bright(FLASH_COLOR, 1.6), 1.2, to.x < from.x)
 		Sfx.play("slash")
@@ -859,7 +900,9 @@ func _flash_step() -> void:
 	if is_instance_valid(_flash_kunai[_flash_index]):
 		_flash_kunai[_flash_index].queue_free()
 	_flash_index += 1
-	global_position = Vector2(to.x, minf(to.y - CHEST.y, _flash_floor_y))
+	# 丟苦無的那一小段時間如果被拉動了縱深,這裡回到苦無那條線上(落點是用那條線算的)
+	adopt_ground(_flash_ground)
+	global_position = Vector2(to.x, minf(to.y - CHEST.y, _flash_ground))
 	velocity = Vector2.ZERO
 	_flash_hold = global_position
 	_flash_holding = true
@@ -872,11 +915,12 @@ func _flash_step() -> void:
 	Sfx.play("teleport")
 
 
-## 對手的身體中心是不是在 from 到 to 這段路徑附近。
+## 對手的身體中心是不是在 from 到 to 這段路徑附近。路徑在苦無那條縱深上(_flash_ground):
+## 對手的縱深差太多就砍不到;高低用離地的高度比,所以先把對手的胸口換算到那條線上。
 func _path_hits_opponent(from: Vector2, to: Vector2) -> bool:
-	if opponent == null or opponent.is_invulnerable():
+	if opponent == null or opponent.is_invulnerable() or not lane_hits(opponent, FLASH_LANE, _flash_ground):
 		return false
-	var chest := opponent.global_position + CHEST
+	var chest := Vector2(opponent.global_position.x, _flash_ground - opponent.height()) + CHEST
 	return chest.distance_to(Geometry2D.get_closest_point_to_segment(chest, from, to)) <= FLASH_REACH
 
 
@@ -925,6 +969,7 @@ func _recover_flash() -> void:
 
 
 ## 收尾:影分身從背後架住對手,本尊出現在對手面前開始凝聚大型螺旋丸。
+## 這是瞬身到對手身上的術式:對手在哪一條縱深(就算已經走開、沒被路徑砍到),人和影分身就出現在那一條。
 func _begin_finish() -> void:
 	_clear_mark()
 	_leave_ghost()
@@ -936,7 +981,9 @@ func _begin_finish() -> void:
 		# 這一側沒有空間:改站另一邊
 		_finish_side = -_finish_side
 		front_x = opponent.global_position.x + _finish_side * FINISH_DISTANCE
-	global_position = Vector2(front_x, _flash_floor_y)
+	_flash_ground = opponent.ground_y
+	adopt_ground(_flash_ground)
+	global_position = Vector2(front_x, _flash_ground)
 	velocity = Vector2.ZERO
 	facing = -_finish_side
 	_flash_hold = global_position
@@ -1016,7 +1063,7 @@ func _tick_finish_push(delta: float) -> void:
 	_finish_timer = FINISH_TICK_INTERVAL
 	_finish_hits_left -= 1
 	var center := _big_ball_point(FINISH_HAND + Vector2(FINISH_PUSH * progress, 0))
-	var hit := _rect_hits_opponent(center, FINISH_SIZE)
+	var hit := _rect_hits_opponent(center, FINISH_SIZE, _flash_ground, FINISH_LANE)
 	if _finish_hits_left > 0:
 		if hit:
 			opponent.take_hit(_finish_tick_move, self)
@@ -1080,6 +1127,11 @@ func ai_skill_range() -> float:
 	return INF if _can_use_mark() else KICK_BLINK + KICK_REACH
 
 
+## 縱深也一樣:有術式就瞬身到對手那條線上,差多少都踢得到;否則只踢得到自己這條線。
+func ai_skill_lane() -> float:
+	return INF if _can_use_mark() else LANE_REACH
+
+
 func ai_skill2_ready() -> bool:
 	return energy >= BALL_COST
 
@@ -1087,6 +1139,42 @@ func ai_skill2_ready() -> bool:
 ## 螺旋丸:對手有術式時直接砸得到;否則要在衝刺的距離內。
 func ai_skill2_range() -> float:
 	return INF if _can_use_mark() else BALL_RUSH_SPEED * BALL_RUSH_TIME + BALL_HAND.x
+
+
+func ai_skill2_lane() -> float:
+	return INF if _can_use_mark() else LANE_REACH
+
+
+## 大招:對手身上已經有術式的話,收尾會瞬身到他那條線上,縱深差多少都沒關係;否則要對齊才砍得到。
+func ai_super_lane() -> float:
+	return INF if _marked else FLASH_LANE
+
+
+## 讓對面的電腦知道要往裡或往外走開:螺旋丸往前衝的那條線,以及大招瞬身的那一段路(都只打一條縱深)。
+## 對手身上有術式時這些都是瞬身到他身邊,走開也沒用,就不列了。
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if (_ball == Ball.CHARGE and not _can_use_mark()) or _ball == Ball.RUSH:
+		var left := _ball_time if _ball == Ball.RUSH else maxf(BALL_CHARGE - _state_time, 0.0) + BALL_RUSH_TIME
+		var reach := BALL_RUSH_SPEED * minf(left, BALL_RUSH_TIME) + BALL_HAND.x + BALL_SIZE
+		# 衝的時候會往對手的縱深偏一點,要多走開這麼遠才安全
+		hazards.append({"x": global_position.x + facing * reach / 2.0, "half_width": reach / 2.0, "time": left,
+				"ground": ground_y, "reach": LANE_REACH + BALL_TRACK * BALL_RUSH_TIME})
+	if _flash in [Flash.THROW, Flash.FLY, Flash.STEPS] and not _marked:
+		# 還沒出手:苦無會落在身前這一段;出手之後:自己和所有落點涵蓋的範圍
+		var from := global_position.x
+		var to := global_position.x
+		var wait := maxf(_flash_time, 0.0)
+		if _flash == Flash.THROW:
+			to = global_position.x + facing * FLASH_POINTS[3].x
+			wait = maxf(FLASH_THROW - _state_time, 0.0) + FLASH_FLY
+		for target in _flash_targets:
+			from = minf(from, target.x)
+			to = maxf(to, target.x)
+		hazards.append({"x": (from + to) / 2.0, "half_width": absf(to - from) / 2.0 + FLASH_REACH,
+				"time": wait + FLASH_STEP * (FLASH_POINTS.size() - _flash_index),
+				"ground": ground_y if _flash == Flash.THROW else _flash_ground, "reach": FLASH_LANE})
+	return hazards
 
 
 ## 瞬身踢踢中了:還有氣就接螺旋丸下砸。
@@ -1102,12 +1190,12 @@ func ai_hold_back() -> bool:
 	return _combo_step == 2 or (_move == _throw_move and not _slash_shown)
 
 
-## 地上有苦無、對手在滑行斬砍得到的範圍內:按普通攻擊瞬身過去。
+## 地上有苦無、對手在滑行斬砍得到的範圍內(也還在苦無那條縱深上、沒有跳得太高):按普通攻擊瞬身過去。
 func ai_wants_attack() -> bool:
 	if not _plant_ready() or opponent == null or opponent.is_invulnerable():
 		return false
 	return absf(opponent.global_position.x - _plant_point.x) < SLIDE_DISTANCE - 30.0 \
-			and opponent.global_position.y > _plant_point.y - 70.0
+			and opponent.height() < 70.0 and lane_hits(opponent, LANE_REACH, _plant_point.y)
 
 
 ## 決定存氣的回合先不放招式,存滿 4 格放大招。
@@ -1116,11 +1204,12 @@ func ai_saving_energy() -> bool:
 
 
 ## 氣夠了、對手在苦無飛得到的範圍內就想放大招;對手身上已經有術式更好(收尾一定接得上)。
+## 縱深由 ai_super_lane 把關:沒對齊的話電腦會先走到對手那條線上再放。
 func ai_wants_super() -> bool:
 	if energy < FLASH_COST or opponent == null or _flash != Flash.NONE:
 		return false
 	var ahead := (opponent.global_position.x - global_position.x) * facing
-	return ahead > 0.0 and ahead < FLASH_POINTS[3].x and (_marked or opponent.state != State.GUARD)
+	return ahead > 0.0 and ahead < FLASH_POINTS[3].x
 
 
 ## 出手丟苦無的那一下會被打斷:對手貼在身邊出招時先不放。

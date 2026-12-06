@@ -4,13 +4,14 @@ extends Fighter
 ##
 ## 被動
 ##   黑閃:所有攻擊命中時有 1% 機率觸發,該次傷害 2 倍,並進入心流狀態。
-##         對手防禦住也會觸發(傷害為防禦減免後的 2 倍)。
 ##   心流:持續 30 秒,期間持續回復氣量,黑閃機率提升到 10%。
 ##         心流期間再觸發黑閃不會刷新時間,要等心流結束才能重新進入。
 ## 招式
 ##   逕庭拳(skill,1 格):揮拳命中時不造成傷害,約 1 秒後在對手身上爆出藍色咒力衝擊波並擊退。
-##   格檔(上 + skill,1 格):舉手格檔 1 秒,期間被近身攻擊會抵銷該次傷害並反擊兩拳。
-##   黑閃(下 + special,3 格):向前揮拳,命中必定觸發黑閃。
+##         拳頭要打得到(同一條縱深上);咒力打進去之後,對手走到哪裡都會爆開。
+##   格檔(skill2,1 格):舉手格檔 1 秒,期間被近身攻擊會抵銷該次傷害並反擊兩拳。
+##         這是自己的一招(不是已經拿掉的防禦):只擋得掉貼身、同一條縱深上打過來的攻擊。
+##   黑閃(super,3 格):向前揮拳,命中必定觸發黑閃。
 
 const FLASH_COLOR := BLACK_FLASH_COLOR
 const CURSE_COLOR := Color(0.35, 0.65, 1.0)
@@ -31,7 +32,7 @@ const DIVERGENT_DELAY := 1.0
 # 格檔
 const PARRY_COST := 100
 const PARRY_DURATION := 1.0
-const PARRY_RANGE := 190.0     # 攻擊者在這個距離內才算近身攻擊;遠程招式擋不掉
+const PARRY_RANGE := 190.0     # 攻擊者在這個距離內(而且縱深差在 LANE_REACH 以內)才算近身攻擊;遠程招式擋不掉
 const PARRY_STAGGER := 0.6
 const COUNTER_CAST := 0.55
 const COUNTER_FIRST_HIT := 0.10
@@ -166,14 +167,13 @@ func _prepare_strike(move: AttackData) -> AttackData:
 	return _doubled[move]
 
 
-## 出手後:這一擊有碰到對手就算觸發黑閃,被防禦住也算(傷害是防禦減免後的 2 倍)。
-## 對手無敵、或攻擊被格檔抵銷時不算。
+## 出手後:這一擊確實打中對手(有扣到血)就觸發黑閃。
+## 對手無敵、或攻擊被格檔、無下限這類效果抵銷時不算。
 func _finish_strike(target: Fighter) -> void:
 	if not _strike_flash:
 		return
 	_strike_flash = false
-	# 防禦中的對手剩 1 滴血時不會再扣血,但仍然算是打在防禦上
-	if target.health >= _strike_health and target.state != State.GUARD:
+	if target.health >= _strike_health:
 		return
 	_black_flash_effect(target.global_position + Vector2(0, -60))
 	if not in_flow():
@@ -216,13 +216,12 @@ func _tick_flow(delta: float) -> void:
 
 func _release_divergent() -> void:
 	_callout("逕庭拳", CURSE_COLOR, "divergent")
+	# 這一拳只打得到同一條縱深上的對手(_rect_hits_opponent 預設用自己站的這條線、LANE_REACH 的範圍)
 	var center := global_position + Vector2(DIVERGENT_REACH_OFFSET.x * facing, DIVERGENT_REACH_OFFSET.y)
 	if not _rect_hits_opponent(center, DIVERGENT_REACH_SIZE):
 		return
-	var side := int(signf(opponent.global_position.x - global_position.x))
-	if opponent.state == State.GUARD and opponent.facing == -side:
-		return  # 被防禦住,咒力沒有打進去
-	# 拳頭本身不造成傷害,只讓對手頓一下;咒力稍後才爆開
+	# 拳頭本身不造成傷害,只讓對手頓一下;咒力稍後才爆開。
+	# 咒力已經打進對手身體裡了:之後他走到哪一條縱深、離多遠,都會在他身上爆開(見 _tick_divergent)
 	opponent.stagger(DIVERGENT_TOUCH_STAGGER)
 	_clear_divergent()
 	_divergent_time = DIVERGENT_DELAY
@@ -273,9 +272,11 @@ func _start_parry() -> void:
 	_start_cast(PARRY_DURATION, PARRY_DURATION + 1.0, func() -> void: pass, "guard")
 
 
+## 這一下擋不擋得掉:攻擊的人要在面前、夠近,而且和自己在同一條縱深上(貼身打過來的)。
+## 從遠處、或從別條縱深打過來的(飛行道具、大範圍的招式、領域)擋不掉。
 func _can_parry(attacker: Fighter) -> bool:
 	var offset := attacker.global_position.x - global_position.x
-	if absf(offset) > PARRY_RANGE:
+	if absf(offset) > PARRY_RANGE or not lane_hits(attacker):
 		return false
 	return absf(offset) < 10.0 or int(signf(offset)) == facing
 
@@ -292,6 +293,9 @@ func _start_counter(attacker: Fighter) -> void:
 	_parrying = false
 	_callout("反擊", Color(1.0, 0.9, 0.5))
 	attacker.stagger(PARRY_STAGGER)
+	# 踏到對手那條縱深上出拳(擋得掉的時候本來就只差一點):兩拳才會確實打在他身上
+	if opponent != null and lane_hits(opponent):
+		join_lane(opponent)
 	_counter_hits_left = 2
 	_counter_timer = COUNTER_FIRST_HIT
 	_start_cast(COUNTER_CAST, COUNTER_CAST + 1.0, func() -> void: pass, "attack1")
@@ -314,7 +318,9 @@ func _tick_counter(delta: float) -> void:
 	_anim_restart = true
 	if opponent == null or opponent.is_invulnerable():
 		return
-	if global_position.distance_to(opponent.global_position) > COUNTER_REACH:
+	# 距離用左右的差與離地高度的差算(畫面上的 y 還含了縱深);對手已經不在同一條縱深上就揮空
+	var gap := Vector2(opponent.global_position.x - global_position.x, opponent.height() - height())
+	if gap.length() > COUNTER_REACH or not lane_hits(opponent):
 		return
 	# 反擊命中:十字閃光與金色火花。沒有點陣特效時是一塊淡黃色的色塊
 	var impact_at := opponent.global_position + Vector2(-facing * 20.0, -62)
@@ -331,7 +337,7 @@ func _tick_counter(delta: float) -> void:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
-	if _has_sprite and in_flow() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
+	if _has_sprite and in_flow() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.CAST]:
 		_sprite.modulate = Color(1.35, 0.85, 0.85)
 
 # ---------- 開場演出 ----------

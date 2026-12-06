@@ -3,7 +3,9 @@ extends Node2D
 
 const STAGE_LEFT := 0.0
 const STAGE_RIGHT := 2400.0
-const FLOOR_Y := 560.0
+## 地面從畫面上的哪裡開始(地平線):遠山、中景的底邊貼在這裡,地面的圖從這裡往下鋪。
+## 角色站的範圍是 Fighter.LANE_TOP 到 Fighter.LANE_BOTTOM,在這條線下面一點。
+const HORIZON_Y := 440.0
 const CAMERA_Y := 324.0
 const CAMERA_HALF_WIDTH := 576.0
 ## 角色離鏡頭中心的最大距離,確保雙方都留在畫面內。
@@ -21,10 +23,10 @@ const FAR_PARALLAX := 0.25
 const MID_PARALLAX := 0.6
 const KO_SLOWMO_SCALE := 0.35  # 打倒對手時的慢動作速度
 const KO_SLOWMO_TIME := 0.6    # 慢動作持續的實際秒數
-const COMMON_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
-const STORY_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 回故事"
+const COMMON_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時脫出 H(2格)   |   F1 切換 P2 電腦/玩家   M 聲音開關   Esc 回選角"
+const STORY_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時脫出 H(2格)   |   M 聲音開關   Esc 回故事"
 const STORY_WIN_DELAY := 2.6    # 故事模式打贏後,過多久回到故事畫面
-const RANKED_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 認輸"
+const RANKED_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時脫出 H(2格)   |   M 聲音開關   Esc 認輸"
 const RANKED_RESULT_DELAY := 1.4  # 牌位賽打完,過多久跳出結算
 # 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
 const WALL_BREAK_HITS := 2
@@ -34,7 +36,7 @@ const SCENES: Array[Dictionary] = [
 	{"prefix": "", "ground": Color8(46, 42, 60)},
 	{"prefix": "grove_", "ground": Color8(46, 41, 42)},
 ]
-const NET_HINT := "移動 A/D  防禦 S  跳 K  攻擊 J  衝刺 L  大招 I(1格)  幽步 S+L(1格)  挨打時脫出 O(2格)   |   M 聲音開關   Esc 回選角"
+const NET_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時脫出 H(2格)   |   M 聲音開關   Esc 回選角"
 # 連線對戰:雙方各自模擬,只互傳按鍵。每一格都要等雙方這一格的按鍵到齊才往前算,
 # 所以兩邊算出來的每一格完全一樣;自己的按鍵延後 GameState.net_delay 格才生效,讓對方來得及收到。
 const NET_CHECK_EVERY := 30     # 每隔幾格互相比對一次狀態,不一樣就是不同步
@@ -157,9 +159,6 @@ func _setup_touch() -> void:
 	if _net != null:
 		_touch.player_id = 0  # 連線時按鈕按的是「這台裝置上的人」的動作,再照格數交給角色
 	add_child(_touch)
-	# 觸控用專用按鈕出招,方向鍵不再改變按鍵的意思(連線時雙方的設定在 _setup_net 一起套用)
-	if _net == null:
-		_fighters[0].direction_combos = false
 	_touch.rematch_requested.connect(_on_rematch_requested)
 	_touch.back_requested.connect(_back_to_select)
 	if not _story.is_empty():
@@ -303,7 +302,7 @@ func _skill_hint(player_index: int, keys_of: int = -1) -> String:
 	var info := GameState.character(player_index)
 	var skills: Array = info.skills
 	var first_set := (player_index if keys_of < 0 else keys_of) == 0
-	var keys: Array = ["U", "W+U", "S+I"] if first_set else ["Num4", "↑+Num4", "↓+Num5"]
+	var keys: Array = ["U", "I", "O"] if first_set else ["Num4", "Num5", "Num6"]
 	return "%s %s:%s %s  %s %s  %s %s" % [
 		"你" if keys_of >= 0 else "P%d" % (player_index + 1),
 		info.name, keys[0], skills[0], keys[1], skills[1], keys[2], skills[2]]
@@ -313,7 +312,7 @@ func _skill_hint(player_index: int, keys_of: int = -1) -> String:
 func _story_skill_hint() -> String:
 	var info := GameState.character(0)
 	var skills: Array = info.skills
-	var keys := {"skill": "U", "skill2": "W+U", "super": "S+I"}
+	var keys := {"skill": "U", "skill2": "I", "super": "O"}
 	var parts: PackedStringArray = [info.name + ":"]
 	var index := 0
 	for key: String in keys:
@@ -321,7 +320,7 @@ func _story_skill_hint() -> String:
 			parts.append("%s %s" % [keys[key], skills[index]])
 		index += 1
 	if parts.size() == 1:
-		parts.append("現在沒有招式可以用,先用普攻和大招(I)戰鬥")
+		parts.append("現在沒有招式可以用,先用普攻和重擊(L)戰鬥")
 	return "  ".join(parts)
 
 
@@ -384,8 +383,8 @@ func _start_round() -> void:
 ## 把雙方擺回開場的位置與狀態。
 func _place_fighters() -> void:
 	var center := (STAGE_LEFT + STAGE_RIGHT) / 2.0
-	_fighters[0].reset(Vector2(center - SPAWN_GAP, FLOOR_Y), 1)
-	_fighters[1].reset(Vector2(center + SPAWN_GAP, FLOOR_Y), -1)
+	_fighters[0].reset(Vector2(center - SPAWN_GAP, Fighter.LANE_MID), 1)
+	_fighters[1].reset(Vector2(center + SPAWN_GAP, Fighter.LANE_MID), -1)
 
 
 ## 這一回合正式開打:雙方可以動了,倒數開始。
@@ -420,7 +419,7 @@ func _tick_intro(delta: float) -> void:
 	if _intro_turn < 0:
 		return
 	if _net == null and not _intro_skip:
-		for action: String in ["attack", "jump", "dash", "skill", "special"]:
+		for action: String in ["attack", "jump", "skill", "skill2", "super", "special"]:
 			if Input.is_action_just_pressed(GameState.action(1, action)):
 				_intro_skip = true
 	var fighter := _fighters[_intro_turn]
@@ -495,7 +494,6 @@ func _setup_net() -> void:
 		# 角色不再自己每一格跑,改由 _sim_tick 在雙方按鍵到齊時一起推進
 		_fighters[player].set_physics_process(false)
 		_fighters[player].pad_driven = true
-		_fighters[player].direction_combos = not GameState.net_touch[player]
 	# 開場的前幾格還沒有人的按鍵會生效,直接當作沒按
 	for tick in GameState.net_delay:
 		_net_inputs[0][tick] = 0
@@ -636,7 +634,7 @@ func _net_check() -> void:
 			_wall_hits[0], _wall_hits[1], _scene_index, int(_break.phase), _intro_turn]
 	for fighter in _fighters:
 		parts.append_array([roundi(fighter.global_position.x * 16.0), roundi(fighter.global_position.y * 16.0),
-				fighter.health, fighter.energy, int(fighter.state), fighter.facing])
+				roundi(fighter.ground_y * 16.0), fighter.health, fighter.energy, int(fighter.state), fighter.facing])
 	var digest := hash(parts)
 	_net_checks[_net_tick] = digest
 	_net.send_message({"t": "chk", "k": _net_tick, "h": digest})
@@ -822,7 +820,6 @@ func _setup_wall_break() -> void:
 	layer.add_child(_flash)
 	_break.stage_left = STAGE_LEFT
 	_break.stage_right = STAGE_RIGHT
-	_break.floor_y = FLOOR_Y
 	_break.on_swap = func() -> void: _set_scene((_scene_index + 1) % SCENES.size())
 	_break.on_flash = func(amount: float) -> void: _flash.color.a = amount
 	_break.on_done = _on_break_done
@@ -876,7 +873,7 @@ func _set_scene(index: int) -> void:
 		var sprite: Sprite2D = layer.sprite
 		sprite.texture = texture
 		sprite.region_rect = Rect2(0, 0, SCENERY_WIDTH / STAGE_SCALE, texture.get_height())
-		sprite.position.y = FLOOR_Y if layer.on_floor else FLOOR_Y - texture.get_height() * STAGE_SCALE
+		sprite.position.y = HORIZON_Y if layer.on_floor else HORIZON_Y - texture.get_height() * STAGE_SCALE
 	if not _scenery.is_empty():
 		$Ground.color = scene.ground
 
@@ -904,8 +901,8 @@ func _build_backdrop() -> void:
 	_add_scenery("mid", MID_PARALLAX, -5)
 	var ground := _add_scenery("ground", 1.0, -4)
 	if ground != null:
-		# 地面的圖從地板線往下鋪;更下面露出來的部分用圖案最底下的顏色接上
-		ground.position.y = FLOOR_Y
+		# 地面的圖從地平線往下鋪;更下面露出來的部分用圖案最底下的顏色接上
+		ground.position.y = HORIZON_Y
 		_scenery[-1].on_floor = true
 		$Ground.color = SCENES[0].ground
 
@@ -930,7 +927,7 @@ func _add_scenery(layer_name: String, parallax: float, z: int) -> Sprite2D:
 	sprite.region_enabled = true
 	sprite.region_rect = Rect2(0, 0, SCENERY_WIDTH / STAGE_SCALE, texture.get_height())
 	sprite.z_index = z
-	sprite.position = Vector2(SCENERY_LEFT, FLOOR_Y - texture.get_height() * STAGE_SCALE)
+	sprite.position = Vector2(SCENERY_LEFT, HORIZON_Y - texture.get_height() * STAGE_SCALE)
 	add_child(sprite)
 	_scenery.append({"sprite": sprite, "parallax": parallax, "name": layer_name, "on_floor": false})
 	return sprite

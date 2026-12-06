@@ -17,6 +17,13 @@ extends Fighter
 ##   做法:場上另外放一個對手那個角色的「替身」(Fighter.puppet_of),外觀套卡卡西的圖、平常藏著不動。
 ##   拷貝出手時由替身實際施放那一招,卡卡西本人躲起來跟著替身移動,放完再換回來;
 ##   之後替身留在卡卡西身上繼續跑一小段時間,讓那一招留下的東西(式神、強化狀態…)照常運作。
+##
+## 縱深(場地有前後的深度,招式只分左右,見 fighter.gd 的「縱深」)
+##   雷切:蓄力時慢慢對準對手的縱深,刺出去之後就是一直線(往裡、往外走開就躲得掉)。
+##   水龍波:水龍沿著放出來那一刻的縱深往前游,游的時候慢慢偏向對手;身體粗,縱深上咬得到的範圍比一般招式寬一點。
+##   土流壁:長在對手腳下(用對手的縱深);連段裡的那一下要對手的縱深差不多才長得到他腳下。
+##   水龍波之後的追擊(土流壁、雷流引)是已經打中之後的連段,不看縱深。
+##   替身和卡卡西永遠站在同一個位置、同一條縱深上(腳下的地面 ground_y 也要一起同步)。
 
 const LIGHTNING_COLOR := Color(0.62, 0.86, 1.0)
 const WATER_COLOR := Color(0.35, 0.68, 1.0)
@@ -29,7 +36,8 @@ const CHEST := Vector2(0, -62)
 # 普通攻擊
 const WALL_DAMAGE := 95
 const WALL_REACH := 340.0          # 連段裡的土流壁:對手在身前這個距離內才會長在他腳下
-const WALL_NEAR := 150.0           # 對手不在範圍內時,土牆長在身前這麼遠的地方
+const WALL_LANE := 45.0            # 連段裡的土流壁:對手的縱深差在這之內才會長在他腳下
+const WALL_NEAR := 150.0           # 對手不在範圍內時,土牆長在身前這麼遠的地方(自己的縱深上)
 const WALL_HALF_WIDTH := 72.0
 const WALL_HEIGHT := 230.0         # 土牆頂得到多高(對手離地這麼高以內都會被頂飛)
 const WALL_KNOCKBACK := Vector2(40, -900)
@@ -41,6 +49,7 @@ const RAIKIRI_DAMAGE := 185
 const RAIKIRI_LUNGE := 880.0
 const RAIKIRI_WINDOW := 0.14       # 刺出去之後判定持續多久
 const RAIKIRI_SIZE := Vector2(250, 84)
+const RAIKIRI_TRACK := 80.0        # 蓄力時往對手的縱深靠過去的速度(比走路慢得多;刺出去之後不再跟)
 const SPEAR_ART_LENGTH := 440.0 * 3.0  # 雷光的圖在畫面上的長度(和佐助的雷槍同一張圖)
 # 水遁.水龍波
 const DRAGON_COST := 200
@@ -51,6 +60,9 @@ const DRAGON_SPEED := 1250.0
 const DRAGON_RANGE := 900.0
 const DRAGON_BACK := 110.0         # 水龍在身後多遠的地方凝聚
 const DRAGON_SIZE := Vector2(120, 120)
+const DRAGON_LANE := 40.0          # 水龍在縱深上咬得到多遠(身體粗,比一般招式的 LANE_REACH 寬一點)
+const DRAGON_TRACK := 45.0         # 水龍游的時候往對手的縱深偏過去的速度(走路的五分之一;游完全程最多偏 36:
+                                   # 站在 80 以外的人怎樣都咬不到,及時往裡、往外走開就躲得掉)
 const DRAGON_FOLLOW := 0.9         # 水龍打中後,多久以內按普通攻擊可以接土流壁
 # 雷流引
 const RAITON_HITS := 6
@@ -74,6 +86,7 @@ const COPY_MAX_TIME := 9.0
 const COPY_LINGER := 12.0          # 招式放完後,替身繼續留在身上跑多久
 const COPY_COLOR := Color(0.95, 0.3, 0.34)
 const AI_RAIKIRI_CHANCE := 0.45    # 電腦:距離夠的時候,每次判斷有多少機率放雷切(不然氣全花在這一招上)
+const AI_REACH_HEIGHT := 90.0      # 電腦:對手離地比這個高(飛著、飄著),雷切和水龍都從他腳下過去,不放
 
 var _jab_move: AttackData
 var _cross_move: AttackData
@@ -92,7 +105,7 @@ var _dragon_move: AttackData
 var _dragon_node: WaterDragon      # 正在飛的水龍
 var _dragon_forming: WaterDragon   # 結印時在身後凝聚的水龍
 var _dragon_x := 0.0
-var _dragon_y := 0.0
+var _dragon_ground := LANE_MID     # 水龍所在的縱深(牠底下地面的 y);判定與畫面上的高度都從這裡算
 var _dragon_dir := 1
 var _dragon_left := 0.0            # 還能飛多遠;0 以下就是沒有水龍在飛
 var _dragon_hit := false
@@ -164,13 +177,11 @@ func _build_moves() -> void:
 	_raikiri_move.builds_energy = false
 	_dragon_move = AttackData.make(DRAGON_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(90, 0), 0.75, false, 0.0)
 	_dragon_move.builds_energy = false
-	# 雷流引:電的是浮在空中的人,擋不了
+	# 雷流引:電的是被土流壁頂到空中的人
 	_raiton_move = AttackData.make(RAITON_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, 0.30, false, 0.0)
 	_raiton_move.builds_energy = false
-	_raiton_move.unblockable = true
 	_raiton_final_move = AttackData.make(RAITON_FINAL_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(420, -520), 0.0, true, 0.0)
 	_raiton_final_move.builds_energy = false
-	_raiton_final_move.unblockable = true
 
 
 ## 故事模式:這一關可以指定他不開寫輪眼({"sharingan": false})。
@@ -204,8 +215,7 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	super(spawn_position, spawn_facing)
 	_make_puppet()
 	if _puppet != null:
-		_puppet.reset(spawn_position, spawn_facing)
-		_puppet.input_enabled = false
+		_reset_puppet()
 		_puppet.visible = false
 	_seen_uses = opponent.skill_uses if opponent != null else 0
 	_emit_copy()
@@ -244,8 +254,7 @@ func _try_character_actions() -> bool:
 		if energy >= SHARINGAN_NEED and _sharingan_allowed:
 			_start_cast(SHARINGAN_CAST, SHARINGAN_CAST * 0.55, _open_sharingan, "sharingan")
 			return true
-		# 氣不夠:把這一下按鍵丟掉,免得放開「下」之後被當成通用大招
-		_buffer.erase("special")
+		# 氣不夠:把這一下按鍵丟掉,免得留在緩衝裡、等一下氣剛好夠了才突然開眼
 		_buffer.erase("super")
 		return false
 	var which := 2 if _skill2_pressed() else (1 if _skill1_pressed() else 0)
@@ -262,8 +271,7 @@ func _try_character_actions() -> bool:
 		if _spend_energy(DRAGON_COST):
 			_start_dragon()
 			return true
-		# 氣不夠:把這一下按鍵丟掉,免得放開「上」之後被當成招式一
-		_buffer.erase("skill")
+		# 氣不夠:把這一下按鍵丟掉(不會留到之後才突然放出來)
 		_buffer.erase("skill2")
 		return false
 	if _spend_energy(RAIKIRI_COST):
@@ -322,23 +330,26 @@ func _raise_wall() -> void:
 	var follow := _wall_follow
 	_wall_follow = false
 	var wall_x := global_position.x + facing * WALL_NEAR
+	# 土牆立在哪一條縱深上:長在對手腳下的時候是對手的,不然是自己的
+	var wall_ground := ground_y
 	if opponent != null:
 		var ahead := (opponent.global_position.x - global_position.x) * facing
-		if follow or (ahead >= 0.0 and ahead <= WALL_REACH):
+		# 水龍波之後的追擊不限距離、也不看縱深;連段裡的那一下要對手在身前、縱深也差不多才長得到他腳下
+		if follow or (ahead >= 0.0 and ahead <= WALL_REACH and lane_hits(opponent, WALL_LANE)):
 			wall_x = opponent.global_position.x
+			wall_ground = opponent.ground_y
 	wall_x = clampf(wall_x, arena_min_x, arena_max_x)
-	var floor_y := global_position.y
-	_spawn_wall(Vector2(wall_x, floor_y))
+	_spawn_wall(Vector2(wall_x, wall_ground))
 	screen_shake.emit(5.0)
 	Sfx.play("wall_crash")
-	if not _rect_hits_opponent(Vector2(wall_x, floor_y - WALL_HEIGHT / 2.0), Vector2(WALL_HALF_WIDTH * 2.0, WALL_HEIGHT)):
+	if not _rect_hits_opponent(Vector2(wall_x, wall_ground - WALL_HEIGHT / 2.0), Vector2(WALL_HALF_WIDTH * 2.0, WALL_HEIGHT), wall_ground):
 		return
 	var launched := _land(_boost(_wall_hit_move))
 	if launched and follow and opponent.state == State.LAUNCHED:
 		_start_raiton()
 
 
-## 土牆的樣子:幾根高低不一的石柱從地面竄出來,停一下再碎掉沉回地裡。
+## 土牆的樣子:幾根高低不一的石柱從地面竄出來,停一下再碎掉沉回地裡。at 是土牆腳下的地面(哪一條縱深就畫在哪裡)。
 func _spawn_wall(at: Vector2) -> void:
 	var wall := Node2D.new()
 	wall.z_index = 1
@@ -397,7 +408,7 @@ func _boost(move: AttackData) -> AttackData:
 
 ## 水龍波打中後的短時間內按普通攻擊:直接接土流壁(不限距離),頂飛後接雷流引。
 func _tick_ground() -> void:
-	if _follow_time > 0.0 and is_on_floor() and _pressed("attack"):
+	if _follow_time > 0.0 and on_ground() and _pressed("attack"):
 		_follow_time = 0.0
 		_face_opponent()
 		_wall_follow = true
@@ -435,11 +446,15 @@ func _tick_raikiri(delta: float) -> void:
 	if state != State.CAST or _copying:
 		_clear_raikiri()  # 被打斷,或整招結束
 		return
+	if not _cast_fired and _cast_anim == "raikiri" and opponent != null:
+		# 蓄力時慢慢對準對手的縱深;刺出去之後是一直線,這時候往裡、往外走開就躲得掉
+		lane_toward(opponent.ground_y, RAIKIRI_TRACK * delta)
 	_place_raikiri()
 	if _raikiri_time <= 0.0:
 		return
 	_raikiri_time -= delta
-	var center := global_position + Vector2(facing * (RAIKIRI_SIZE.x / 2.0 + 10.0), CHEST.y)
+	# 判定在自己這條縱深上(胸口的高度);縱深差超過 LANE_REACH 的對手刺不到
+	var center := Vector2(global_position.x + facing * (RAIKIRI_SIZE.x / 2.0 + 10.0), ground_y + CHEST.y)
 	if _rect_hits_opponent(center, RAIKIRI_SIZE):
 		_raikiri_time = 0.0
 		velocity.x = 0.0
@@ -482,7 +497,9 @@ func _start_dragon() -> void:
 	_dragon_forming.grown = 0.0
 	_dragon_forming.fade = 0.75
 	get_parent().add_child(_dragon_forming)
-	_dragon_forming.global_position = global_position + Vector2(-facing * DRAGON_BACK, CHEST.y - 30.0)
+	# 在自己這條縱深上、身後的半空中凝聚
+	_dragon_forming.global_position = Vector2(global_position.x - facing * DRAGON_BACK, ground_y + CHEST.y - 30.0)
+	_dragon_forming.ground_drop = 30.0 - CHEST.y
 
 
 func _release_dragon() -> void:
@@ -498,15 +515,31 @@ func _release_dragon() -> void:
 	_dragon_node.facing = facing
 	_dragon_dir = facing
 	_dragon_x = global_position.x - facing * DRAGON_BACK
-	_dragon_y = global_position.y + CHEST.y
+	# 水龍有自己的縱深:放出來那一刻自己站的那條線。之後自己走開,水龍也不會跟著跑
+	_dragon_ground = ground_y
 	_dragon_left = DRAGON_RANGE + DRAGON_BACK
 	_dragon_hit = false
-	_dragon_node.global_position = Vector2(_dragon_x, _dragon_y)
+	_place_dragon()
 	Sfx.play("cannon_fire")
 	screen_shake.emit(4.0)
 
 
+## 水龍的頭在畫面上的位置:牠那條縱深的地面往上胸口的高度。
+func _dragon_center() -> Vector2:
+	return Vector2(_dragon_x, _dragon_ground + CHEST.y)
+
+
+func _place_dragon() -> void:
+	if not is_instance_valid(_dragon_node):
+		return
+	_dragon_node.global_position = _dragon_center()
+	_dragon_node.ground_drop = -CHEST.y
+	# 游在比對手外面(靠近鏡頭)的線上就畫在人前面,不然畫在人後面
+	_dragon_node.z_index = 3 if opponent == null or _dragon_ground >= opponent.ground_y else 0
+
+
 ## 水龍放出去之後自己往前飛(卡卡西被打也不會消失),打到人只算一次。
+## 沿著自己的縱深游,邊游邊慢慢偏向對手的縱深(DRAGON_TRACK);縱深差在 DRAGON_LANE 以內才咬得到。
 func _tick_dragon(delta: float) -> void:
 	if is_instance_valid(_dragon_forming):
 		if state != State.CAST or _cast_anim != "water":
@@ -520,9 +553,10 @@ func _tick_dragon(delta: float) -> void:
 	var step := DRAGON_SPEED * delta
 	_dragon_x += _dragon_dir * step
 	_dragon_left -= step
-	if is_instance_valid(_dragon_node):
-		_dragon_node.global_position = Vector2(_dragon_x, _dragon_y)
-	if not _dragon_hit and _rect_hits_opponent(Vector2(_dragon_x, _dragon_y), DRAGON_SIZE):
+	if not _dragon_hit and opponent != null:
+		_dragon_ground = clampf(move_toward(_dragon_ground, opponent.ground_y, DRAGON_TRACK * delta), LANE_TOP, LANE_BOTTOM)
+	_place_dragon()
+	if not _dragon_hit and _rect_hits_opponent(_dragon_center(), DRAGON_SIZE, _dragon_ground, DRAGON_LANE):
 		_dragon_hit = true
 		if _land(_dragon_move):
 			_follow_time = DRAGON_FOLLOW
@@ -729,7 +763,6 @@ func _make_puppet() -> void:
 	puppet.body_color = body_color
 	puppet.sprite_dir = sprite_dir
 	puppet.pad_driven = true
-	puppet.direction_combos = false
 	get_parent().add_child(puppet)
 	# 故事模式:對手還沒領悟的招式,替身也不會(拷貝不到對手自己都還不會的東西)
 	if GameState.in_story():
@@ -743,9 +776,31 @@ func _make_puppet() -> void:
 	puppet.input_enabled = false
 	puppet.screen_shake.connect(func(strength: float) -> void: screen_shake.emit(strength))
 	puppet.new_match()
-	puppet.reset(global_position, facing)
 	_puppet = puppet
+	_reset_puppet()
 	_read_foe_skills()
+
+
+## 把替身收乾淨、放回自己腳下。reset 會把給它的 y 當成它腳下的地面,所以要給自己的 ground_y
+## (自己可能正在半空中,不能直接給 global_position)。
+func _reset_puppet() -> void:
+	_puppet.reset(Vector2(global_position.x, ground_y), facing)
+	_puppet.input_enabled = false
+
+
+## 把替身擺到自己身上:同一個位置、同一條縱深。腳下的地面(ground_y)也要一樣,
+## 不然它的招式、它放出來的東西會算在別條線上。
+func _seat_puppet() -> void:
+	_puppet.adopt_ground(ground_y)
+	_puppet.global_position = global_position
+	_puppet.z_index = z_index
+
+
+## 反過來:自己跟到替身那裡(它出招時會移動、瞬身到對手的縱深…),地面也跟著換。
+func _follow_puppet() -> void:
+	adopt_ground(_puppet.ground_y)
+	global_position = _puppet.global_position
+	_grounded = _puppet.on_ground()
 
 
 ## 對手的招式一 / 招式二叫什麼(選角資料裡的名字,去掉後面括號裡的說明)。
@@ -773,7 +828,7 @@ func _start_copy(which: int, cost: int) -> void:
 	_set_hitbox(false)
 	var puppet := _puppet
 	if puppet.state not in [State.IDLE, State.MOVE]:
-		puppet.reset(global_position, facing)  # 上一次拷貝留下的東西還沒結束:清掉重來
+		_reset_puppet()  # 上一次拷貝留下的東西還沒結束:清掉重來
 	_copying = true
 	_copy_which = which
 	_copy_paid = cost
@@ -782,11 +837,10 @@ func _start_copy(which: int, cost: int) -> void:
 	_copy_follow = 0.0
 	_linger = 0.0
 	_face_opponent()
-	puppet.global_position = global_position
+	_seat_puppet()
 	# 先讓替身踩穩地面:它還不知道自己站在地上的話,第一格會被當成在空中,出招的按鍵就丟了
-	puppet.velocity = Vector2(0.0, 60.0)
-	puppet.move_and_slide()
 	puppet.velocity = Vector2.ZERO
+	puppet._settle_on_ground()
 	puppet.facing = facing
 	puppet.input_enabled = true
 	puppet.set_pad(0)
@@ -799,6 +853,7 @@ func _start_copy(which: int, cost: int) -> void:
 	# 自己在旁人眼中是「正在施法」;實際的動作都在替身身上
 	_start_cast(COPY_MAX_TIME + 1.0, INF, Callable(), "seal")
 	velocity = Vector2.ZERO
+	_update_shadow()  # 自己躲起來了:影子也收掉,場上只留替身的影子
 	_copy_callout()
 
 
@@ -823,16 +878,16 @@ func _copy_callout() -> void:
 
 
 ## 這一格要交給替身的按鍵:一開始替它按下那一招;之後玩家還按著就繼續按著(要蓄力的招式),
-## 普通攻擊和左右也照樣轉過去(有些招式放完可以接著按普攻追擊)。
+## 普通攻擊和四個方向也照樣轉過去(有些招式放完可以接著按普攻追擊、有些可以邊放邊走,上下是往裡、往外走)。
+## 招式一、招式二各有自己的按鍵:按的是哪一個就交給替身哪一個,方向鍵不會改變按鍵的意思。
 func _copy_pad() -> int:
 	if not input_enabled:
 		return 0
 	var mask := 0
-	var up := direction_combos and _down("up")
-	var held := (_down("skill") and not up) if _copy_which == 1 else (_down("skill2") or (_down("skill") and up))
-	if _copy_time < 0.05 or held:
-		mask |= GameState.net_bit("skill" if _copy_which == 1 else "skill2")
-	for action_name: String in ["attack", "left", "right"]:
+	var key := "skill" if _copy_which == 1 else "skill2"
+	if _copy_time < 0.05 or _down(key):
+		mask |= GameState.net_bit(key)
+	for action_name: String in ["attack", "left", "right", "up", "down"]:
 		if _down(action_name):
 			mask |= GameState.net_bit(action_name)
 	return mask
@@ -840,6 +895,9 @@ func _copy_pad() -> int:
 
 func _tick_copy(delta: float) -> void:
 	var puppet := _puppet
+	# 上一格之後自己被別人移動過的話(被蒼吸過去、被拉到別條縱深、被場邊擋回來),替身先跟過來:
+	# 不然下面又跟回替身那裡,等於拷貝出招時誰都拉不動他
+	_seat_puppet()
 	puppet.arena_min_x = arena_min_x
 	puppet.arena_max_x = arena_max_x
 	puppet.input_enabled = input_enabled
@@ -848,9 +906,12 @@ func _tick_copy(delta: float) -> void:
 	if not _copying:
 		return  # 替身這一格害自己被打斷了(例如打在格檔上被反擊),見 _break_copy
 	puppet.global_position.x = clampf(puppet.global_position.x, arena_min_x, arena_max_x)
-	global_position = puppet.global_position
+	_follow_puppet()
 	facing = puppet.facing
 	velocity = Vector2.ZERO
+	# 自己這一格沒有跑一般的流程:前後順序(誰畫在前面)與影子自己更新,替身畫在和自己一樣的層
+	_update_shadow()
+	puppet.z_index = z_index
 	_state_time += delta
 	_copy_time += delta
 	if not _copy_fired:
@@ -865,7 +926,7 @@ func _tick_copy(delta: float) -> void:
 			_set_energy(energy + _copy_paid)
 			_end_copy(false)
 		return
-	var neutral := puppet.state in [State.IDLE, State.MOVE, State.GUARD]
+	var neutral := puppet.state in [State.IDLE, State.MOVE]
 	if neutral and puppet.ai_wants_attack() and _copy_follow < COPY_FOLLOW_MAX:
 		_copy_follow += delta  # 這一招放完可以接著按普攻追擊:再等一下
 	elif neutral or _copy_time >= COPY_MAX_TIME:
@@ -886,16 +947,24 @@ func _end_copy(lingers: bool) -> void:
 		_linger = COPY_LINGER
 	else:
 		_linger = 0.0
-		puppet.reset(global_position, facing)
-		puppet.input_enabled = false
+		_reset_puppet()
 	if state == State.CAST:
-		_set_state(State.IDLE if puppet.is_on_floor() else State.JUMP, true)
+		_set_state(State.IDLE if puppet.on_ground() else State.JUMP, true)
 
 
 ## 拷貝的招式放到一半被打斷:替身收掉。
 func _break_copy() -> void:
 	if _copying:
 		_end_copy(false)
+
+
+## 演出(破壁追擊,見 wall_break.gd)開始:拷貝的招式把人打去撞牆的話,替身先退場、換回本人去演。
+## 不然自己每一格都會被拉回替身那裡,演出替自己指定的位置與縱深(和對手同一條線)就被蓋掉了。
+## 招式已經放出來的話替身照樣留在身上,那一招留下的東西繼續運作。
+func begin_scripted() -> void:
+	if _copying:
+		_end_copy(_copy_fired)
+	super()
 
 
 ## 替身留在身上的期間:跟著自己走,不出招,只讓它身上還在進行的東西繼續跑。
@@ -906,12 +975,11 @@ func _tick_linger(delta: float) -> void:
 	_linger -= delta
 	if _linger <= 0.0 or state == State.KO:
 		_linger = 0.0
-		puppet.reset(global_position, facing)
-		puppet.input_enabled = false
+		_reset_puppet()
 		return
 	puppet.arena_min_x = arena_min_x
 	puppet.arena_max_x = arena_max_x
-	puppet.global_position = global_position
+	_seat_puppet()
 	puppet.velocity = Vector2.ZERO
 	# 不替它按任何鍵;input_enabled 跟著自己,是因為有些角色用它判斷「回合是不是在進行中」(式神會不會出手…)
 	puppet.input_enabled = input_enabled
@@ -957,7 +1025,7 @@ func stun(duration: float, damage: int = 0, damage_scale_taken: float = 1.0) -> 
 
 
 func puppet_was_stunned(duration: float, damage: int, damage_scale_taken: float) -> void:
-	if state in [State.KO, State.TELEPORT, State.BURST]:
+	if state in [State.KO, State.BURST, State.SCRIPTED]:
 		return
 	_break_copy()
 	super.stun(duration, damage, damage_scale_taken)
@@ -981,9 +1049,9 @@ func blown_away(source: Fighter) -> void:
 
 
 ## 對手的招式掃過場上:替身留下的東西(拷貝來的影分身)一樣會被打掉。
-func swept_by(center: Vector2, rect_size: Vector2) -> void:
+func swept_by(center: Vector2, rect_size: Vector2, from_ground: float = NAN, lane_reach: float = LANE_REACH) -> void:
 	if _puppet_live():
-		_puppet.swept_by(center, rect_size)
+		_puppet.swept_by(center, rect_size, from_ground, lane_reach)
 
 
 ## 替身出招的時候,無不無敵看替身(例如它正在瞬身)。
@@ -1005,16 +1073,21 @@ func is_immovable() -> bool:
 func ai_skill_range() -> float:
 	if _copy_ready and _puppet != null:
 		return _puppet.ai_skill_range() if energy >= _copy_cost() else 0.0
-	if ai_saving_energy() or energy < RAIKIRI_COST or (_sharingan and energy < RAIKIRI_COST * 2):
+	if ai_saving_energy() or energy < RAIKIRI_COST or (_sharingan and energy < RAIKIRI_COST * 2) or _ai_foe_too_high():
 		return 0.0
 	return RAIKIRI_SIZE.x if randf() < AI_RAIKIRI_CHANCE else 0.0
+
+
+## 對手飛得太高:雷切、水龍這種貼著地面一直線過去的招式打不到。
+func _ai_foe_too_high() -> bool:
+	return opponent != null and opponent.height() > AI_REACH_HEIGHT
 
 
 func ai_skill2_ready() -> bool:
 	if _copy_ready and _puppet != null:
 		return energy >= _copy_cost()
 	# 寫輪眼開著的時候氣就是時間,不拿兩格去換一條水龍
-	return energy >= DRAGON_COST and not _sharingan and not ai_saving_energy()
+	return energy >= DRAGON_COST and not _sharingan and not ai_saving_energy() and not _ai_foe_too_high()
 
 
 func ai_skill2_range() -> float:
@@ -1027,6 +1100,40 @@ func ai_skill2_hold() -> float:
 	if _copy_ready and _puppet != null:
 		return _puppet.ai_skill2_hold()
 	return 0.0
+
+
+## 招式在縱深上打得到多遠:拷貝好了就問替身(對手那一招的範圍);否則雷切是一條線、水龍寬一點。
+func ai_skill_lane() -> float:
+	if _copy_ready and _puppet != null:
+		return _puppet.ai_skill_lane()
+	return LANE_REACH
+
+
+func ai_skill2_lane() -> float:
+	if _copy_ready and _puppet != null:
+		return _puppet.ai_skill2_lane()
+	return DRAGON_LANE
+
+
+## 寫輪眼是開在自己身上的,不用對齊對手的縱深。
+func ai_super_lane() -> float:
+	return INF
+
+
+## 給對手的電腦:正在游的水龍(只咬牠那條縱深,往裡、往外走開就躲得掉);替身放出來的東西也算自己的。
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if _dragon_left > 0.0 and not _dragon_hit:
+		hazards.append({
+			"x": _dragon_x + _dragon_dir * _dragon_left / 2.0,
+			"half_width": _dragon_left / 2.0 + DRAGON_SIZE.x / 2.0,
+			"time": _dragon_left / DRAGON_SPEED,
+			"ground": _dragon_ground,
+			"reach": DRAGON_LANE,
+		})
+	if _puppet_live():
+		hazards.append_array(_puppet.ai_hazards())
+	return hazards
 
 
 ## 水龍波打中了:馬上按普攻接土流壁。替身出招時則看替身要不要追擊。
@@ -1063,7 +1170,7 @@ func _update_status() -> void:
 func _update_visual() -> void:
 	super()
 	# 寫輪眼開著:身上帶一點紅光
-	if _has_sprite and _sharingan and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
+	if _has_sprite and _sharingan and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.CAST]:
 		_sprite.modulate = Color(1.18, 1.0, 1.0)
 
 # ---------- 開場演出 ----------

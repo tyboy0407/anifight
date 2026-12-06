@@ -17,6 +17,7 @@ signal meter_changed(ratio: float, full: bool)
 signal wall_slammed(source: Fighter, side: int)
 
 ## SCRIPTED:演出中(破壁與追擊)。自己不會動、不會被打到,位置與姿勢都由演出的那一方指定。
+# DASH、GUARD、TELEPORT 是以前的衝刺、防禦、幽步:這三個動作已經拿掉,不會再進入這些狀態(值留著,順序才不會變)。
 enum State { IDLE, MOVE, JUMP, DASH, ATTACK, GUARD, HITSTUN, LAUNCHED, DOWN, GETUP, KO, TELEPORT, BURST, CAST, STUNNED, SCRIPTED }
 
 # 氣量:一格 100,預設最多三格(實際上限看 max_energy)。
@@ -24,13 +25,10 @@ const MAX_ENERGY := 300
 const START_ENERGY := 100
 const SPECIAL_COST := 100
 const SUPER_COST := 300
-const TELEPORT_COST := 100
 const ESCAPE_COST := 200
 const ENERGY_PER_DAMAGE_DEALT := 0.3
 const ENERGY_PER_DAMAGE_TAKEN := 0.2
-const ENERGY_PER_DAMAGE_BLOCKED := 0.1
 const TELEPORT_OFFSET := 75.0
-const TELEPORT_TIME := 0.1
 const BURST_TIME := 0.3
 const BURST_RADIUS := 170.0
 # 連段保護:每多一段傷害少 10%,最低 30%;到達上限的那一擊強制擊飛倒地。
@@ -40,7 +38,7 @@ const COMBO_HIT_LIMIT := 10
 # 浮空中被普通招式打到時:往上彈的速度,以及水平擊退的縮小比例。
 const AIR_HIT_POP := -300.0
 const AIR_HIT_PUSH_SCALE := 0.3
-## 普攻連段最後一擊的擊飛方向:打高、不打遠,衝刺追上去還來得及在空中接著打。
+## 普攻連段最後一擊的擊飛方向:打高、不打遠,走上去還來得及在空中接著打。
 const CHAIN_LAUNCH := Vector2(250, -700)
 ## 耗氣招式用的連段編號:視為地面招式,但不能再接下一段。
 const SPECIAL_STEP := 99
@@ -52,11 +50,11 @@ const AI_SAVE_CHANCE := 0.6
 # 打擊手感
 const HITSTOP_LIGHT := 0.05   # 命中的瞬間雙方定格多久:輕攻擊
 const HITSTOP_HEAVY := 0.10   # 擊飛的重攻擊
-const HITSTOP_GUARD := 0.04   # 打在防禦上
+const HITSTOP_GUARD := 0.04   # 打在屏障上(無下限、防禦魔法這類擋下攻擊的效果)
 const HITSTOP_KO := 0.22      # 打倒對手的最後一擊
 const HITSTOP_SHAKE := 3.0    # 定格期間,挨打的一方左右抖動的幅度(像素)
 const INPUT_BUFFER := 0.12    # 按鍵提早這麼久按下也算數(收招、定格、落地前先按好)
-const BUFFERED_ACTIONS: Array[String] = ["attack", "jump", "dash", "skill", "skill2", "special", "super", "teleport", "escape"]
+const BUFFERED_ACTIONS: Array[String] = ["attack", "jump", "skill", "skill2", "special", "super", "escape"]
 const EFFECTS_DIR := "res://assets/effects"
 const EFFECTS_FX_DIR := "res://assets/effects_fx"
 const EFFECTS_FX2_DIR := "res://assets/effects2_fx"  # 第一張排不下的特效;用名字找,不必管在哪一張
@@ -79,15 +77,21 @@ const DUST_COLORS: Array[Color] = [Color(0.80, 0.68, 0.46), Color(0.62, 0.50, 0.
 const DEBRIS_COLORS: Array[Color] = [Color(0.55, 0.55, 0.6), Color(0.38, 0.38, 0.43), Color(0.80, 0.68, 0.46)]
 
 const MOVE_SPEED := 320.0
+# 縱深:場地從側面看,但地面有前後的深度。每個人腳下的地面高度是 ground_y(越大越靠近鏡頭、畫面上越下面),
+# 人的 global_position.y 是「地面 - 離地高度」,所以畫面上的位置已經含了縱深。
+# 招式只分左右:雙方的縱深差在 LANE_REACH 以內才打得到(見 lane_hits、_check_hits、_rect_hits_opponent)。
+const LANE_TOP := 470.0       # 場地最裡面(畫面上最上面)的地面
+const LANE_BOTTOM := 600.0    # 最外面(最靠近鏡頭)的地面
+const LANE_MID := 535.0       # 開場站的位置
+const LANE_SPEED := 210.0     # 往裡、往外走的速度(移動速度是 MOVE_SPEED 的角色)
+const LANE_REACH := 30.0      # 縱深差在這之內,招式才打得到
+const LANE_ASSIST := 90.0     # 普通攻擊出手時,往對手的縱深靠過去的速度
+const LANE_ASSIST_RANGE := Vector2(230, 56)  # 對手在這個距離、這個縱深差以內才會靠過去
 const JUMP_VELOCITY := -720.0
 const GRAVITY := 2000.0
-const DASH_SPEED := 950.0
-const DASH_TIME := 0.16
-const DASH_COOLDOWN := 0.35
 const DOWN_TIME := 0.7
 const QUICK_GETUP_AFTER := 0.15
 const GETUP_TIME := 0.25
-const GUARD_DAMAGE_SCALE := 0.1
 const GROUND_FRICTION := 3000.0
 const BODY_SIZE := Vector2(50, 110)
 const LYING_SIZE := Vector2(110, 36)
@@ -119,6 +123,13 @@ const ANIM_FALLBACKS := {
 var opponent: Fighter
 var state: State = State.IDLE
 var facing: int = 1
+## 腳下地面的 y(所在的縱深)。走上走下、被拉過去時用 lane_step / lane_toward / join_lane / set_lane 改,
+## 不要直接改 global_position.y 來換縱深。
+var ground_y: float = LANE_MID
+var _grounded := true      # 腳踩在地上(見 on_ground)
+var _tick_delta := 1.0 / 60.0
+var _hit_base_y := 0.0     # 這一招攻擊框原本的高度(判定時會跟著對手的縱深上下移,見 _check_hits)
+var _shadow: Polygon2D     # 腳下地面上的影子
 var health: int = 0
 var energy: int = 0
 var input_enabled: bool = true
@@ -126,8 +137,6 @@ var input_enabled: bool = true
 var pad_driven := false
 var _pad := 0         # 這一格按著哪些鍵
 var _pad_before := 0  # 上一格按著哪些鍵
-## 是否接受「方向 + 按鍵」的組合招式(鍵盤)。觸控操作時關閉,改用專用按鈕。
-var direction_combos: bool = true
 ## 整個人的染色(故事裡用同一套圖的另一個人);一般對戰是白色,也就是不染。
 var look_tint := Color.WHITE
 var _intro_clock := -1.0          # 開場演出演到第幾秒;-1 是沒有在演
@@ -151,8 +160,6 @@ var stage_min_x: float = -INF
 var stage_max_x: float = INF
 
 var _state_time := 0.0
-var _dash_cooldown := 0.0
-var _dash_dir := 1
 var _stun_time := 0.0
 var _stun_damage_scale := 1.0
 var _energy_seal_time := 0.0
@@ -234,6 +241,7 @@ var _cast_anim := "cast"
 func _ready() -> void:
 	# 場景內的子資源會被所有實例共用,所以攻擊框形狀在這裡各自建立。
 	_hit_shape.shape = RectangleShape2D.new()
+	_build_shadow()
 	_load_sprite()
 	var effects := SpriteSheetLoader.load_character(EFFECTS_DIR)
 	if not effects.is_empty():
@@ -295,11 +303,13 @@ func action_available(_key: String) -> bool:
 
 ## 回合開始時重置角色。
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
-	global_position = spawn_position
+	# 開場站在地上:給的位置超出場地的縱深範圍就拉回來
+	ground_y = clampf(spawn_position.y, LANE_TOP, LANE_BOTTOM)
+	global_position = Vector2(spawn_position.x, ground_y)
+	_grounded = true
 	velocity = Vector2.ZERO
 	facing = spawn_facing
 	health = max_health
-	_dash_cooldown = 0.0
 	_end_hitstop()
 	_buffer.clear()
 	ai_saves_this_round = randf() < _ai_save_chance()
@@ -325,36 +335,35 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_tick_delta = delta
 	_tick_input_buffer(delta)
 	if _hitstop > 0.0:
 		_tick_hitstop(delta)
 		return
 	_state_time += delta
-	_dash_cooldown = maxf(_dash_cooldown - delta, 0.0)
 	_tick_energy_seal(delta)
 	_escape_lock = maxf(_escape_lock - delta, 0.0)
-	if state != State.DASH and state != State.SCRIPTED:
+	if state != State.SCRIPTED:
 		velocity.y += GRAVITY * delta
 
 	match state:
 		State.IDLE, State.MOVE: _tick_ground()
 		State.JUMP: _tick_air()
-		State.DASH: _tick_dash()
 		State.ATTACK: _tick_attack(delta)
-		State.GUARD: _tick_guard(delta)
 		State.HITSTUN: _tick_hitstun(delta)
 		State.LAUNCHED: _tick_launched(delta)
 		State.DOWN: _tick_down(delta)
 		State.GETUP: _tick_getup()
 		State.KO: _tick_ko(delta)
-		State.TELEPORT: _tick_teleport()
 		State.BURST: _tick_burst()
 		State.CAST: _tick_cast(delta)
 		State.STUNNED: _tick_stunned(delta)
 
 	move_and_slide()
+	_settle_on_ground()
 	_update_visual()
 	_apply_spin()
+	_update_shadow()
 
 
 # ---------- 打擊手感 ----------
@@ -523,7 +532,7 @@ func _show_slash() -> void:
 
 func _tick_ground() -> void:
 	_face_opponent()
-	if not is_on_floor():
+	if not on_ground():
 		_set_state(State.JUMP)
 		return
 	if _try_energy_actions():
@@ -537,16 +546,10 @@ func _tick_ground() -> void:
 		velocity.y = jump_velocity()
 		_set_state(State.JUMP)
 		return
-	if _pressed("dash") and _dash_cooldown <= 0.0:
-		_start_dash()
-		return
-	if _held("down"):
-		velocity.x = 0.0
-		_set_state(State.GUARD)
-		return
-	var axis := _axis()
-	velocity.x = axis * move_speed() * _slow_factor()
-	_set_state(State.MOVE if axis != 0.0 else State.IDLE)
+	var move := _move_input()
+	velocity.x = move.x * move_speed() * _slow_factor()
+	lane_step(move.y * lane_speed() * _slow_factor() * _tick_delta)
+	_set_state(State.MOVE if move != Vector2.ZERO else State.IDLE)
 
 
 ## 起跳的速度(負的是往上)。有「跳躍力提升」這類狀態的角色覆寫。
@@ -555,21 +558,15 @@ func jump_velocity() -> float:
 
 
 func _tick_air() -> void:
-	velocity.x = _axis() * move_speed() * _slow_factor()
+	var move := _move_input()
+	velocity.x = move.x * move_speed() * _slow_factor()
+	lane_step(move.y * lane_speed() * _slow_factor() * _tick_delta)
 	if _pressed("attack"):
 		_start_attack(_air_move, -1)
 		return
 	if _landed():
 		Sfx.play("land")
 		_spawn_dust(global_position, 3, 0.5)
-		_set_state(State.IDLE)
-
-
-func _tick_dash() -> void:
-	velocity = Vector2(_dash_dir * DASH_SPEED, 0.0)
-	if _state_time >= DASH_TIME:
-		velocity.x = 0.0
-		_dash_cooldown = DASH_COOLDOWN
 		_set_state(State.IDLE)
 
 
@@ -581,7 +578,8 @@ func _tick_attack(delta: float) -> void:
 			return
 	else:
 		_apply_friction(delta)
-		# 普通招式命中後,可以取消接大招、超必殺或幽步。
+		_lane_assist(delta)
+		# 普通招式命中後,可以取消接招式或大招。
 		if _combo_step < _ground_moves.size() and not _hit_targets.is_empty() and _try_energy_actions():
 			return
 
@@ -608,28 +606,11 @@ func _tick_attack(delta: float) -> void:
 		_end_attack()
 
 
-func _tick_guard(delta: float) -> void:
-	_face_opponent()
-	_apply_friction(delta)
-	if not is_on_floor():
-		_set_state(State.JUMP)
-	elif _try_energy_actions():
-		return
-	elif not _held("down"):
-		_set_state(State.IDLE)
-
-
 func _tick_hitstun(delta: float) -> void:
 	_apply_friction(delta)
 	if can_escape() and _pressed("escape") and _spend_energy(escape_cost()):
 		_start_burst()
 	elif _state_time >= _stun_time:
-		_set_state(State.IDLE)
-
-
-func _tick_teleport() -> void:
-	velocity.x = 0.0
-	if _state_time >= TELEPORT_TIME:
 		_set_state(State.IDLE)
 
 
@@ -731,7 +712,7 @@ func _begin_tumble(direction: int) -> void:
 	_tumble_bounces = 0
 	_tumble_angle = 0.0
 	_tumble_dust_timer = 0.0
-	_tumble_floor_y = global_position.y if is_on_floor() else INF
+	_tumble_floor_y = ground_y
 
 
 func _stop_tumble() -> void:
@@ -747,7 +728,7 @@ func _tick_tumble(delta: float) -> void:
 		_tumble_hit_wall()
 		return
 	if _state_time > 0.05 and _landed():
-		_tumble_floor_y = global_position.y
+		_tumble_floor_y = ground_y
 		if _tumble_bounces < TUMBLE_BOUNCES.size():
 			# 重重摔在地上再彈起來
 			velocity.y = TUMBLE_BOUNCES[_tumble_bounces]
@@ -853,7 +834,7 @@ func _apply_spin() -> void:
 
 func _tick_down(delta: float) -> void:
 	_apply_friction(delta)
-	var quick := _pressed("dash") and _state_time >= QUICK_GETUP_AFTER
+	var quick := (_pressed("jump") or _pressed("attack")) and _state_time >= QUICK_GETUP_AFTER
 	if quick or _state_time >= DOWN_TIME:
 		_set_state(State.GETUP)
 
@@ -866,7 +847,7 @@ func _tick_getup() -> void:
 
 # ---------- 動作 ----------
 
-## 耗氣動作:大招(special)、超必殺(下 + special)、幽步(上或下 + dash)。
+## 耗氣動作:招式一、招式二、大招(super)、通用的重擊(special)。
 ## 有放出任何一招就把按鍵緩衝清掉,免得同一下按鍵在接下來幾個影格又觸發一次。
 func _try_energy_actions() -> bool:
 	if _do_energy_actions():
@@ -892,36 +873,26 @@ func _do_energy_actions() -> bool:
 		if _spend_energy(SPECIAL_COST):
 			_start_attack(_special_move, SPECIAL_STEP)
 			return true
-	if _teleport_pressed() and opponent != null:
-		if _spend_energy(teleport_cost()):
-			_start_teleport()
-			return true
 	return false
 
 
-# 招式的輸入判斷。鍵盤用「方向 + 按鍵」的組合;觸控按鈕則直接送出
-# skill2 / super / teleport 這幾個專用動作,不必同時按方向。
-# direction_combos 關閉時(觸控),方向鍵不會改變按鍵的意思:
-# 例如按住防禦再點衝刺,不會變成幽步。
+# 招式的輸入判斷。每一招都有自己的按鍵:方向鍵(搖桿)只管上下左右走動,不會改變按鍵的意思。
+# (以前鍵盤用「上 + 招式」「下 + 大招」的組合,場地有了上下軸之後就拿掉了。)
 
 func _skill1_pressed() -> bool:
-	return _pressed("skill") and not (direction_combos and _held("up"))
+	return _pressed("skill")
 
 
 func _skill2_pressed() -> bool:
-	return _pressed("skill2") or (direction_combos and _pressed("skill") and _held("up"))
+	return _pressed("skill2")
 
 
 func _special_pressed() -> bool:
-	return _pressed("special") and not (direction_combos and _held("down"))
+	return _pressed("special")
 
 
 func _super_pressed() -> bool:
-	return _pressed("super") or (direction_combos and _pressed("special") and _held("down"))
-
-
-func _teleport_pressed() -> bool:
-	return _pressed("teleport") or (direction_combos and _pressed("dash") and (_held("down") or _held("up")))
+	return _pressed("super")
 
 
 ## 角色專屬技能的掛勾。子類別覆寫;有發動就回傳 true。
@@ -958,13 +929,13 @@ func _start_cast(duration: float, release_at: float, callback: Callable, animati
 	_set_state(State.CAST, true)
 
 
-## 被定身:期間無法行動,仍會受到攻擊。幽步、脫出與 KO 期間無效。
+## 被定身:期間無法行動,仍會受到攻擊。脫出與 KO 期間無效。
 ## damage_scale 是定身期間受到傷害的倍率(定身本身的 damage 不套用)。
 func stun(duration: float, damage: int = 0, damage_scale: float = 1.0) -> void:
 	if puppet_of != null:
 		puppet_of.puppet_was_stunned(duration, damage, damage_scale)
 		return
-	if state in [State.KO, State.TELEPORT, State.BURST, State.SCRIPTED]:
+	if state in [State.KO, State.BURST, State.SCRIPTED]:
 		return
 	_set_hitbox(false)
 	_stun_damage_scale = 1.0
@@ -1028,14 +999,14 @@ func chip(amount: int) -> void:
 	_set_health(maxi(health - maxi(int(round(amount * _taken_scale())), 1), 1))
 
 
-## 用某個招式打對手,回傳有沒有「確實打中」:被防禦住、被無下限這類效果擋下都不算。
+## 用某個招式打對手,回傳有沒有「確實打中」:被無下限、防禦魔法這類效果擋下不算。
 ## 給「打中才附加狀態」的招式用(飛雷神的術式、燃燒)。
 func _land(move: AttackData) -> bool:
 	if opponent == null:
 		return false
 	var before := opponent.health
 	opponent.take_hit(move, self)
-	return opponent.health < before and opponent.state != State.GUARD
+	return opponent.health < before
 
 
 ## 給電腦對手的提示:普通攻擊打到一半時,現在要不要按招式一(連段中招式會變化的角色覆寫)。
@@ -1170,7 +1141,7 @@ func end_scripted(fall: Vector2 = Vector2.ZERO) -> void:
 		return
 	_stop_tumble()
 	velocity = fall
-	_set_state(State.JUMP if not is_on_floor() or fall.y < 0.0 else State.IDLE, true)
+	_set_state(State.JUMP if not on_ground() or fall.y < 0.0 else State.IDLE, true)
 
 
 # ---------- 開場演出 ----------
@@ -1351,14 +1322,14 @@ func ai_gathering() -> bool:
 	return false
 
 
-## 給電腦對手的提示:自己現在是不是有破綻(出手很慢的招式還沒放出來、或正在收招),貼身的對手與其防禦不如直接打。
+## 給電腦對手的提示:自己現在是不是有破綻(出手很慢的招式還沒放出來、或正在收招),貼身的對手與其閃開不如直接打。
 func ai_open() -> bool:
 	return false
 
 
 ## 會飛的角色(例如芙莉蓮的飛行魔法)給電腦的提示:
 ## ai_wants_fly 是現在該不該按跳躍起飛(在地上先跳、在空中再按一次);ai_flying 是正在飛;
-## ai_fly_done 是該解除飛行了;ai_fly_low 是飛得還不夠高。
+## ai_fly_done 是該解除飛行了(電腦會再按一次跳);ai_fly_low 已經沒有用(飛行的高度是自動的)。
 func ai_wants_fly() -> bool:
 	return false
 
@@ -1377,9 +1348,25 @@ func ai_fly_low() -> bool:
 
 ## 給電腦對手的提示:這個角色放出、即將落在場上的範圍攻擊,讓電腦知道要閃。
 ## 每一項是 {x, half_width, time}:中心位置、半寬、離判定結束還有幾秒。
-## 另外可以帶 unblockable(擋不住,只能走開)、block(一整條射線,要用擋的)、aimed(瞄準著人打的,衝上去也沒用)。
+## 只打某一條縱深的招式要再帶 ground(那條線的 ground_y)與 reach(縱深上打得到多遠,不給就是 LANE_REACH):
+## 電腦會往裡或往外走開。沒帶 ground 的當作整個縱深都打得到,只能左右走開。
+## 另外可以帶 block(一整條射線,左右躲不掉)、aimed(瞄準著人打的,衝上去也沒用)。
 func ai_hazards() -> Array[Dictionary]:
 	return []
+
+
+## 給電腦對手的提示:招式一、招式二、大招在縱深上打得到多遠(對手的縱深差在這之內,電腦才會放)。
+## 整個場地都打得到的招式(領域之類)覆寫成 INF;不用打到人的招式(強化、召喚)也是 INF。
+func ai_skill_lane() -> float:
+	return LANE_REACH
+
+
+func ai_skill2_lane() -> float:
+	return LANE_REACH
+
+
+func ai_super_lane() -> float:
+	return LANE_REACH
 
 
 ## 給電腦對手的提示:技能一、技能二在離對手多遠以內才值得使用。預設不限距離。
@@ -1431,12 +1418,12 @@ func ai_wants_super() -> bool:
 	return false
 
 
-## 倒地、起身、幽步、脫出與 KO 期間無敵。被擊飛在空中時仍然可以被追打,
+## 倒地、起身、脫出與 KO 期間無敵。被擊飛在空中時仍然可以被追打,
 ## 只有連段到達上限的那次擊飛例外。
 func is_invulnerable() -> bool:
 	if state == State.LAUNCHED:
 		return _launch_protected
-	return state in [State.KO, State.DOWN, State.GETUP, State.TELEPORT, State.BURST, State.SCRIPTED]
+	return state in [State.KO, State.DOWN, State.GETUP, State.BURST, State.SCRIPTED]
 
 
 ## 吸引類的招式(蒼、順轉「蒼」)能不能拉動這個角色。
@@ -1459,16 +1446,6 @@ func lock_escape(duration: float) -> void:
 	_escape_lock = maxf(_escape_lock, duration)
 
 
-## 幽步:瞬間移動到對手背後。
-func _start_teleport() -> void:
-	_set_hitbox(false)
-	Sfx.play("teleport")
-	_vanish_effect()
-	_move_behind_opponent(TELEPORT_OFFSET)
-	_appear_effect()
-	_set_state(State.TELEPORT, true)
-
-
 ## 瞬間移到對手背後 offset 的位置,並轉身面向對手。
 func _move_behind_opponent(offset: float) -> void:
 	var side := int(signf(opponent.global_position.x - global_position.x))
@@ -1480,6 +1457,7 @@ func _move_behind_opponent(offset: float) -> void:
 		side = -side
 		target_x = opponent.global_position.x + side * offset
 	global_position.x = target_x
+	join_lane(opponent)
 	velocity = Vector2.ZERO
 	facing = -side
 
@@ -1502,7 +1480,7 @@ func blown_away(source: Fighter) -> void:
 	if puppet_of != null:
 		puppet_of.blown_away(source)
 		return
-	if state in [State.KO, State.DOWN, State.GETUP, State.LAUNCHED, State.TELEPORT, State.BURST, State.SCRIPTED]:
+	if state in [State.KO, State.DOWN, State.GETUP, State.LAUNCHED, State.BURST, State.SCRIPTED]:
 		return
 	var away := int(signf(global_position.x - source.global_position.x))
 	if away == 0:
@@ -1510,15 +1488,6 @@ func blown_away(source: Fighter) -> void:
 	_set_hitbox(false)
 	velocity = Vector2(away * 500.0, -420.0)
 	_set_state(State.LAUNCHED, true)
-
-func _start_dash() -> void:
-	var axis := _axis()
-	_dash_dir = int(signf(axis)) if axis != 0.0 else facing
-	Sfx.play("dash")
-	if is_on_floor():
-		_spawn_dust(global_position, 3, 0.5)
-	_set_state(State.DASH)
-
 
 func _start_attack(move: AttackData, combo_step: int) -> void:
 	_move = move
@@ -1536,6 +1505,7 @@ func _start_attack(move: AttackData, combo_step: int) -> void:
 	shape.size = move.hitbox_size
 	var offset := Vector2(move.hitbox_offset.x * facing, move.hitbox_offset.y)
 	_hit_shape.position = offset
+	_hit_base_y = offset.y
 	_hit_visual.color = move.color
 	_hit_visual.size = move.hitbox_size
 	_hit_visual.position = offset - move.hitbox_size / 2.0
@@ -1551,10 +1521,15 @@ func _end_attack() -> void:
 
 
 func _check_hits() -> void:
+	# 攻擊框跟著對手的縱深上下移:縱深差在打得到的範圍內時,高低的判定就和站在同一條線上一樣
+	if opponent != null:
+		_hit_shape.position.y = _hit_base_y + clampf(opponent.ground_y - ground_y, -LANE_REACH, LANE_REACH)
 	for area in _hitbox.get_overlapping_areas():
 		var target := area.get_parent() as Fighter
 		if target == null or target == self or target == puppet_of or _hit_targets.has(target):
 			continue
+		if not lane_hits(target):
+			continue  # 縱深差太多:打不到。判定還在的期間他走進來的話還是會中
 		_hit_targets.append(target)
 		target.take_hit(_effective_move(_move), self)
 		_on_attack_hit(target, _move)
@@ -1584,12 +1559,6 @@ func super_cost() -> int:
 	return SUPER_COST
 
 
-## 幽步、受擊脫出的耗氣量。不用氣的角色可以覆寫成 0,並改用冷卻時間限制
-## (冷卻中回傳比氣量上限還大的數字,就等於放不出來)。
-func teleport_cost() -> int:
-	return TELEPORT_COST
-
-
 func escape_cost() -> int:
 	return ESCAPE_COST
 
@@ -1610,7 +1579,7 @@ func _taken_scale() -> float:
 	return _damage_taken_scale() * (_break_scale if guard_broken() else 1.0) * dealt
 
 
-## 被招式命中。倒地、起身、幽步、脫出與 KO 期間無敵;浮空時可以被連擊。
+## 被招式命中。倒地、起身、脫出與 KO 期間無敵;浮空時可以被連擊。
 func take_hit(move: AttackData, attacker: Fighter) -> void:
 	if puppet_of != null:
 		# 替身被打到:自己的防禦手段(格檔、無下限…)都沒擋下來才會走到這裡,這一下算在主人身上
@@ -1621,17 +1590,6 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 	var away := int(signf(global_position.x - attacker.global_position.x))
 	if away == 0:
 		away = attacker.facing
-
-	if state == State.GUARD and facing == -away and not move.unblockable:
-		# 防禦成功:只吃少量傷害,不會被防禦傷害打倒。(破防的招式擋不住,照常受擊。)
-		_set_health(maxi(health - int(move.damage * GUARD_DAMAGE_SCALE * _taken_scale()), 1))
-		Sfx.play("guard")
-		_hit_feedback(attacker, false, true)
-		velocity.x = away * 160.0
-		add_energy(int(move.damage * ENERGY_PER_DAMAGE_BLOCKED))
-		if move.builds_energy:
-			attacker.add_energy(int(move.damage * ENERGY_PER_DAMAGE_BLOCKED))
-		return
 
 	_set_hitbox(false)
 	_stop_tumble()
@@ -1661,7 +1619,7 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 		_set_state(State.LAUNCHED, true)
 		if tumbles:
 			_begin_tumble(away)
-	elif state == State.LAUNCHED or not is_on_floor():
+	elif state == State.LAUNCHED or not on_ground():
 		# 浮空中被打:再往上彈一下,落地前可以繼續被連擊。
 		# 空中沒有地面摩擦,水平擊退要縮小,不然第二下就會被推出攻擊範圍。
 		velocity = Vector2(away * move.knockback.x * AIR_HIT_PUSH_SCALE, AIR_HIT_POP)
@@ -1688,7 +1646,7 @@ func _set_state(new_state: State, force: bool = false) -> void:
 	state = new_state
 	_state_time = 0.0
 	# 開始一個新動作:之前緩衝的按鍵已經用掉了
-	if new_state in [State.ATTACK, State.JUMP, State.DASH, State.CAST, State.TELEPORT, State.BURST, State.GETUP]:
+	if new_state in [State.ATTACK, State.JUMP, State.CAST, State.BURST, State.GETUP]:
 		_buffer.clear()
 	_anim_restart = true
 	_launch_protected = false
@@ -1761,7 +1719,7 @@ func guard_broken() -> bool:
 	return _break_time > 0.0
 
 
-## 陷入回憶:這段時間內放不出任何招式(招式一、招式二、大招、超必殺);普攻、移動、幽步與脫出照常。
+## 陷入回憶:這段時間內放不出任何招式(招式一、招式二、大招、超必殺);普攻、移動與脫出照常。
 func haunt(duration: float) -> void:
 	if puppet_of != null:
 		puppet_of.haunt(duration)
@@ -1776,7 +1734,7 @@ func haunted() -> bool:
 	return _haunt_time > 0.0
 
 
-## 緩速:這段時間內走路與空中移動的速度變成 scale 倍(衝刺不受影響)。
+## 緩速:這段時間內走路(含往裡、往外走)與空中移動的速度變成 scale 倍。
 func slow(duration: float, scale_factor: float) -> void:
 	if puppet_of != null:
 		puppet_of.slow(duration, scale_factor)
@@ -2001,13 +1959,118 @@ func _set_hitbox(enabled: bool) -> void:
 	_hit_visual.visible = enabled and _effect_frames == null
 
 
+# ---------- 縱深 ----------
+
+## 腳是不是踩在地上(取代 CharacterBody2D 的 is_on_floor:每個人腳下的地面高度不一樣,不靠物理引擎的地板)。
+func on_ground() -> bool:
+	return _grounded
+
+
+## 離地多高(站在地上是 0)。
+func height() -> float:
+	return ground_y - global_position.y
+
+
+## 和另一個人的縱深差(永遠是正的)。
+func lane_gap(other: Fighter) -> float:
+	return absf(ground_y - other.ground_y)
+
+
+## 這一下在縱深上打不打得到 target。lane_reach 是這一招打得到多遠(大範圍的招式可以給大一點);
+## from_ground 是招式所在的縱深,不給就是自己現在站的地方。
+func lane_hits(target: Fighter, lane_reach: float = LANE_REACH, from_ground: float = NAN) -> bool:
+	return absf(target.ground_y - (ground_y if is_nan(from_ground) else from_ground)) <= lane_reach
+
+
+## 往裡、往外走的速度。跑得快的角色在縱深上也快。
+func lane_speed() -> float:
+	return LANE_SPEED * move_speed() / MOVE_SPEED
+
+
+## 在縱深上移動 amount(正的往外);離地的高度不變。回傳實際移動了多少(到場地邊緣會被擋住)。
+func lane_step(amount: float) -> float:
+	var target := clampf(ground_y + amount, LANE_TOP, LANE_BOTTOM)
+	var moved := target - ground_y
+	ground_y = target
+	global_position.y += moved
+	return moved
+
+
+## 往某個縱深靠過去,一次最多移動 step。被吸過去、被拖著走的時候用。
+func lane_toward(target_ground: float, step: float) -> void:
+	lane_step(move_toward(ground_y, target_ground, step) - ground_y)
+
+
+## 直接換到某個縱深,離地的高度不變(瞬身到對手身邊這類)。
+func set_lane(target_ground: float) -> void:
+	lane_step(target_ground - ground_y)
+
+
+func join_lane(other: Fighter) -> void:
+	if other != null:
+		set_lane(other.ground_y)
+
+
+## 只換腳下的地面,人在畫面上的位置不動(被抓住、被別人擺到某個位置之後用:之後就照新的地面落下)。
+func adopt_ground(target_ground: float) -> void:
+	ground_y = clampf(target_ground, LANE_TOP, LANE_BOTTOM)
+
+
+## 普通攻擊出手時往對手的縱深靠一點:差一點點沒對齊的時候不會整套揮空。
+func _lane_assist(delta: float) -> void:
+	if opponent == null or _combo_step < 0 or _combo_step == SPECIAL_STEP:
+		return
+	if absf(opponent.global_position.x - global_position.x) <= LANE_ASSIST_RANGE.x and lane_gap(opponent) <= LANE_ASSIST_RANGE.y:
+		lane_toward(opponent.ground_y, LANE_ASSIST * delta)
+
+
+## 每一格移動完之後:落到自己腳下的地面就站住。演出中的位置由演出的一方決定,不管。
+func _settle_on_ground() -> void:
+	if state == State.SCRIPTED:
+		_grounded = global_position.y >= ground_y - 0.5
+		return
+	if global_position.y >= ground_y and velocity.y >= 0.0:
+		global_position.y = ground_y
+		velocity.y = 0.0
+		_grounded = true
+	else:
+		_grounded = false
+
+
+func _build_shadow() -> void:
+	_shadow = Polygon2D.new()
+	var points := PackedVector2Array()
+	for i in 18:
+		points.append(Vector2(cos(TAU * i / 18.0) * 33.0, sin(TAU * i / 18.0) * 8.0))
+	_shadow.polygon = points
+	_shadow.color = Color(0.0, 0.0, 0.02, 0.5)
+	_shadow.z_as_relative = false
+	_shadow.z_index = -3  # 在所有角色後面、地面的圖(-4)上面
+	add_child(_shadow)
+	move_child(_shadow, 0)
+
+
+## 影子留在腳下的地面上:跳得越高越小。人看不見的時候(瞬身、躲起來)影子也不見。
+func _update_shadow() -> void:
+	# 站得比較外面(靠近鏡頭)的人畫在前面
+	if opponent != null and puppet_of == null:
+		z_index = 1 if ground_y > opponent.ground_y else 0
+	var shown := _sprite.visible if _has_sprite else _body.visible
+	_shadow.visible = shown
+	if not shown:
+		return
+	var above := maxf(height(), 0.0)
+	_shadow.position = Vector2(0.0, above)
+	_shadow.scale = Vector2.ONE * clampf(1.0 - above / 420.0, 0.45, 1.0)
+
+
 func _apply_friction(delta: float) -> void:
-	if is_on_floor():
+	if on_ground():
 		velocity.x = move_toward(velocity.x, 0.0, GROUND_FRICTION * delta)
 
 
 func _landed() -> bool:
-	return is_on_floor() and velocity.y >= 0.0
+	return on_ground() and velocity.y >= 0.0
 
 
 func _face_opponent() -> void:
@@ -2247,18 +2310,23 @@ func swing_damage() -> int:
 
 
 ## 對手不走攻擊框的招式(飛行道具、範圍技)掃過這塊矩形。場上有「會被打掉的東西」的角色覆寫(見 naruto.gd 的影分身)。
-func swept_by(_center: Vector2, _rect_size: Vector2) -> void:
+## from_ground 是這塊矩形所在的縱深(它腳下地面的 y),lane_reach 是它在縱深上打得到多遠。
+func swept_by(_center: Vector2, _rect_size: Vector2, _from_ground: float = NAN, _lane_reach: float = LANE_REACH) -> void:
 	pass
 
 
-## 以 center、rect_size 描述的矩形是否碰到對手的身體(對手無敵時為 false)。
-func _rect_hits_opponent(center: Vector2, rect_size: Vector2) -> bool:
+## 以 center、rect_size 描述的矩形是否碰到對手的身體(對手無敵、或縱深差太多時為 false)。
+## from_ground 是這塊矩形所在的縱深:不給就是自己現在站的地方;飛行道具、留在場上的東西要給它自己的
+## (放出來那一刻記下來的 ground_y),不然人走開之後判定會跟著跑。lane_reach 是縱深上打得到多遠。
+func _rect_hits_opponent(center: Vector2, rect_size: Vector2, from_ground: float = NAN, lane_reach: float = LANE_REACH) -> bool:
 	if opponent == null:
 		return false
-	opponent.swept_by(center, rect_size)
-	if opponent.is_invulnerable():
+	var from := ground_y if is_nan(from_ground) else from_ground
+	opponent.swept_by(center, rect_size, from, lane_reach)
+	if opponent.is_invulnerable() or absf(opponent.ground_y - from) > lane_reach:
 		return false
-	var target_center := opponent.global_position + Vector2(0, -BODY_SIZE.y / 2.0)
+	# 高低用「離各自地面的高度」比,不受縱深差影響
+	var target_center := opponent.global_position + Vector2(0, -BODY_SIZE.y / 2.0 - (opponent.ground_y - from))
 	var reach := (rect_size + BODY_SIZE) / 2.0
 	return absf(target_center.x - center.x) <= reach.x and absf(target_center.y - center.y) <= reach.y
 
@@ -2273,6 +2341,21 @@ func _axis() -> float:
 	if pad_driven:
 		return float(_down("right")) - float(_down("left"))
 	return Input.get_axis(_action("left"), _action("right"))
+
+
+## 上下(縱深)的輸入:往外(畫面下方)是正的。
+func _axis_y() -> float:
+	if not input_enabled:
+		return 0.0
+	if pad_driven:
+		return float(_down("down")) - float(_down("up"))
+	return Input.get_axis(_action("up"), _action("down"))
+
+
+## 走動的方向:x 是左右、y 是縱深(往外為正)。斜著走時長度還是 1。
+func _move_input() -> Vector2:
+	var move := Vector2(signf(_axis()), signf(_axis_y()))
+	return move.normalized() if move.x != 0.0 and move.y != 0.0 else move
 
 
 func _pressed(action_name: String) -> bool:
@@ -2357,9 +2440,6 @@ func _update_sprite() -> void:
 	match state:
 		State.MOVE: animation = "walk"
 		State.JUMP: animation = "jump"
-		State.DASH: animation = "dash"
-		State.TELEPORT: animation = "teleport"
-		State.GUARD: animation = "guard"
 		State.ATTACK:
 			animation = _attack_anim
 			duration = _move.startup + _move.active + _move.recovery
@@ -2374,7 +2454,7 @@ func _update_sprite() -> void:
 		State.GETUP:
 			animation = "getup"
 			duration = GETUP_TIME
-		State.KO: animation = "ko" if is_on_floor() else "launched"
+		State.KO: animation = "ko" if on_ground() else "launched"
 		State.SCRIPTED: animation = _scripted_anim
 
 	animation = _resolve_animation(animation)
@@ -2393,8 +2473,7 @@ func _update_sprite() -> void:
 	var tint := Color.WHITE
 	match state:
 		State.HITSTUN, State.LAUNCHED: tint = Color(1.8, 1.8, 1.8)
-		State.GUARD: tint = Color(0.6, 0.6, 0.7)
-		State.GETUP, State.TELEPORT: tint = Color(1, 1, 1, 0.5)
+		State.GETUP: tint = Color(1, 1, 1, 0.5)
 		State.BURST: tint = Color(1.6, 1.6, 1.0)
 		State.STUNNED: tint = Color(0.75, 0.55, 1.0)
 		State.KO: tint = Color(0.55, 0.55, 0.55)
@@ -2405,7 +2484,7 @@ func _update_visual() -> void:
 	if _has_sprite:
 		_update_sprite()
 		return
-	var lying := state == State.DOWN or (state == State.KO and is_on_floor())
+	var lying := state == State.DOWN or (state == State.KO and on_ground())
 	if lying:
 		_body.size = LYING_SIZE
 		_body.position = Vector2(-LYING_SIZE.x / 2.0, -LYING_SIZE.y)
@@ -2418,9 +2497,7 @@ func _update_visual() -> void:
 	var color := body_color
 	match state:
 		State.HITSTUN, State.LAUNCHED: color = body_color.lerp(Color.WHITE, 0.7)
-		State.GUARD: color = body_color.darkened(0.45)
-		State.DASH: color = body_color.lightened(0.35)
-		State.GETUP, State.TELEPORT: color = Color(body_color, 0.5)
+		State.GETUP: color = Color(body_color, 0.5)
 		State.BURST: color = body_color.lerp(Color(1, 1, 0.6), 0.8)
 		State.CAST: color = body_color.lerp(Color(0.75, 0.9, 1.0), 0.6)
 		State.STUNNED: color = body_color.lerp(Color(0.55, 0.3, 0.8), 0.75)

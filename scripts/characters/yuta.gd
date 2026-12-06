@@ -6,20 +6,26 @@ extends Fighter
 ## 氣量上限是 8 格(在 yuta.tscn 設定 max_energy = 800)。
 ##   普通攻擊(按四下):兩刀、一腳把對手踢退兩三步、舉刀衝刺斬過去(停在對手身後,對手倒地)。
 ##   一刀斬(skill):閃身到對手面前一刀往上斬,對手浮空,可以接普通攻擊。耗 1 格氣,有冷卻。
-##   我也可以!(上 + skill):咒力附刀,10 秒內普通攻擊傷害提升。耗 1 格氣。
-##   來吧,里香!(下 + special):召喚里香,進入里香狀態 60 秒。耗 5 格氣。
+##   我也可以!(skill2):咒力附刀,10 秒內普通攻擊傷害提升。耗 1 格氣。
+##   來吧,里香!(super):召喚里香,進入里香狀態 60 秒。耗 5 格氣。
 ## 里香狀態
 ##   地面連段變成 5 段,每次普攻命中里香都會追加一擊。
 ##   skill 變成「飛走吧!」:咒言,前方大範圍擊飛(和一刀斬共用冷卻)。
-##   下 + special 改為「真是失禮,這可是純愛」:里香在身後蓄力 3 秒後向前射出
+##   super 改為「真是失禮,這可是純愛」:里香在身後蓄力 3 秒後向前射出
 ##   大範圍咒力砲,結束後退出里香狀態。不耗氣。
 ##   被動「不准欺負憂太!」:憂太被打中時有 10% 機率,里香出手把對手拍飛。
 ## 被動「咒力滿盈」
 ##   里香在場的期間就是咒力滿盈(和氣量多少無關)。期間:
 ##   氣量會緩慢自動恢復(每 20 秒 1 格)。
-##   上 + skill 變成「不准欺負我的朋友!」:短暫蓄力後向前揮拳,必定黑閃(傷害 2 倍)、防禦也擋不住,
+##   skill2 變成「不准欺負我的朋友!」:短暫蓄力(蓄力時會慢慢對準對手的縱深)後向前揮拳,必定黑閃(傷害 2 倍),
 ##   對手低空飛出後在地上翻滾彈跳,一路滾到場邊。
-##   skill 與 上 + skill 的耗氣量加倍(各 2 格)。
+##   skill 與 skill2 的耗氣量加倍(各 2 格)。
+## 縱深(場地有前後之後)
+##   刀的普通攻擊、衝刺斬只打自己這條線(LANE_REACH);衝刺斬出手後不換線,往裡往外走開就躲得掉。
+##   一刀斬是閃身:對手的縱深差在 IAI_LANE_REACH 以內就閃到他那條線上斬,超過就照原本的線衝過去揮空。
+##   「飛走吧!」的聲波比較寬(SPEECH_LANE_REACH);純愛砲是一道很粗的光束(CANNON_LANE_REACH),
+##   開砲的那一刻記下憂太所在的線,之後不會跟著人跑。
+##   里香跟著憂太走(同一條線),追擊與「不准欺負憂太!」是撲到對手身邊,但對手離得太裡面或太外面就撲不到。
 ## 故事模式
 ##   招式隨劇情領悟(見 apply_story):還沒領悟的按了沒有反應(一刀斬一開始就會)。
 ##   還不能控制里香的時候,血量掉到三成五以下里香會自己衝出來(每回合一次):
@@ -55,6 +61,7 @@ const IAI_SIZE := Vector2(110, 100)
 const IAI_HIT_RECOVERY := 0.14    # 斬中了收招很短
 const IAI_MISS_RECOVERY := 0.30
 const IAI_FOLLOW_TIME := 0.9      # 電腦:斬中後這段時間內會按普攻追打
+const IAI_LANE_REACH := 60.0      # 閃身追得上縱深差多少以內的對手(一般招式的兩倍);斬中時人已經在對手那條線上
 const SKILL1_COOLDOWN := 3.0      # 一刀斬與「飛走吧!」共用
 # 招式一(里香在場):飛走吧!
 const SPEECH_COST := 100
@@ -64,6 +71,7 @@ const SPEECH_CAST := 0.50
 const SPEECH_RELEASE := 0.22
 const SPEECH_SIZE := Vector2(380, 170)
 const SPEECH_OFFSET := Vector2(215, -65)
+const SPEECH_LANE_REACH := 60.0   # 聲波往裡、往外也擴散:縱深上比一般招式寬
 # 我也可以!
 const BUFF_COST := 100
 const BUFF_CAST := 0.40
@@ -82,6 +90,7 @@ const FRIEND_DAMAGE := 130        # 必定黑閃,實際是 2 倍
 const FRIEND_CHARGE := 0.40       # 揮拳前的蓄力時間
 const FRIEND_KNOCKBACK := Vector2(1150, -420)  # 低空飛出,落地後翻滾彈跳到場邊
 const FRIEND_RANGE := 300.0       # 電腦:對手在這個距離內才出拳
+const FRIEND_LANE_TRACK := 90.0   # 蓄力時往對手的縱深靠過去的速度(0.4 秒約 36 像素);出拳之後就不換線了
 # 來吧,里香!
 const RIKA_COST := 500
 const RIKA_CAST := 0.80
@@ -91,10 +100,12 @@ const RIKA_FOLLOW_OFFSET := Vector2(-85, -25)
 const RIKA_FOLLOW_SPEED := 9.0
 const RIKA_STRIKE_DELAY := 0.10
 const RIKA_STRIKE_REACH := 280.0
+const RIKA_LANE_REACH := 45.0     # 里香追擊時撲得到的縱深差(她自己會飄過去,比刀寬一點)
 # 不准欺負憂太!
 const PROTECT_CHANCE := 0.10
 const PROTECT_REACH := 420.0  # 對手在這個距離內里香才撲得到;遠程攻擊打中憂太不會觸發
 const PROTECT_DAMAGE := 40
+const PROTECT_LANE_REACH := 60.0  # 縱深差在這之內里香才撲得到(別條線上遠遠打過來的不會觸發)
 # 真是失禮,這可是純愛
 const CANNON_CAST := 0.50
 const CANNON_RELEASE := 0.20
@@ -103,6 +114,8 @@ const CANNON_FIRE := 0.60
 const CANNON_TICK := 0.12
 const CANNON_SIZE := Vector2(1500, 180)
 const CANNON_HEIGHT := -70.0
+const CANNON_LANE_REACH := 90.0   # 光束有 180 像素粗,縱深上也是這麼粗(半徑 90):站在場地中間開砲幾乎整個縱深都掃得到
+const CANNON_WARN := 0.8          # 電腦:開砲前這麼久就告訴對手要閃了
 const CANNON_BEAM_ART_LENGTH := 440.0  # 光束在點陣圖上的長度(像素),見 tools/pixelfx_custom/anifight/love-beam.js
 
 # 故事模式:里香失控
@@ -140,6 +153,7 @@ var _regen_bank := 0.0  # 自動回氣還沒滿 1 點的零頭
 var _friend_cooldown := 0.0
 var _friend_move: AttackData
 var _friend_health := 0  # 出拳前對手的血量,用來判斷這一拳有沒有打到
+var _friend_charging := false  # 黑閃拳正在蓄力(期間慢慢對準對手的縱深)
 
 var _buff_time := 0.0
 var _boosted: Dictionary = {}  # 原招式 -> 強化後的複本
@@ -159,6 +173,7 @@ var _cannon_time := 0.0
 var _cannon_tick := 0.0
 var _cannon_direction := 1
 var _cannon_origin := Vector2.ZERO
+var _cannon_ground := 0.0  # 開砲那一刻憂太所在的縱深:光束留在這條線上
 var _cannon_charge_node: ColorRect
 var _cannon_beam_node: ColorRect
 var _cannon_move: AttackData
@@ -217,7 +232,6 @@ func _build_moves() -> void:
 	_friend_move = AttackData.make(flash_damage, 0.05, 0.14, 0.40, Vector2(90, -62), Vector2(170, 90), FRIEND_KNOCKBACK, 0.0, true, 520.0)
 	_friend_move.builds_energy = false
 	_friend_move.tumbles = true
-	_friend_move.unblockable = true
 	_friend_move.color = Color(0.1, 0.02, 0.04, 0.85)
 	_rika_move = AttackData.make(30, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, 0.36, false, 0.0)
 	_protect_move = AttackData.make(PROTECT_DAMAGE, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(720, -480), 0.0, true, 0.0)
@@ -270,6 +284,7 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_regen_bank = 0.0
 	_iai = Iai.NONE
 	_iai_follow = 0.0
+	_friend_charging = false
 	_cancel_cannon()
 	_exit_rika()
 	super(spawn_position, spawn_facing)
@@ -282,6 +297,7 @@ func _physics_process(delta: float) -> void:
 	_buff_time = maxf(_buff_time - delta, 0.0)
 	_iai_follow = maxf(_iai_follow - delta, 0.0)
 	_tick_iai(delta)
+	_tick_friend_charge(delta)
 	_tick_overflow(delta)
 	_tick_rika(delta)
 	_tick_cannon(delta)
@@ -409,6 +425,47 @@ func ai_skill_range() -> float:
 	return IAI_SPEED * IAI_TIME + 90.0 if energy >= _skill_cost(IAI_COST) else 0.0
 
 
+## 招式一在縱深上打得到多遠:「飛走吧!」的聲波比較寬;一刀斬閃身追得上的範圍。
+func ai_skill_lane() -> float:
+	return SPEECH_LANE_REACH if _shouts() else IAI_LANE_REACH
+
+
+## 黑閃拳蓄力時只會慢慢對準,差太多還是會揮空;「我也可以!」是強化,不用對準。
+func ai_skill2_lane() -> float:
+	return LANE_REACH + FRIEND_LANE_TRACK * FRIEND_CHARGE * 0.7 if skill2_empowered() else INF
+
+
+## 召喚里香不用對準;純愛砲要蓄力 3 秒才開砲,放的時候對不對得上不重要(開砲前走過去就好)。
+func ai_super_lane() -> float:
+	return INF
+
+
+## 純愛砲快要開砲、正在開砲時告訴對手:光束會掃過哪裡。
+## 憂太站得夠裡面或夠外面、對手走得出光束的話,帶上那條線讓對手往另一邊走開;
+## 站在中間的話整個縱深幾乎都掃得到,走不出去,只能趁開砲前壓上來繞到背後。
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	if _cannon == Cannon.NONE or (_cannon == Cannon.CHARGING and _cannon_time > CANNON_WARN) or not is_instance_valid(_rika_node):
+		return hazards
+	var firing := _cannon == Cannon.FIRING
+	var lane := _cannon_ground if firing else ground_y
+	var from_x := _cannon_origin.x if firing else _cannon_muzzle().x
+	var direction := _cannon_direction if firing else facing
+	var hazard := {
+		"x": from_x + direction * CANNON_SIZE.x / 2.0,
+		"half_width": CANNON_SIZE.x / 2.0,
+		"time": maxf(_cannon_time, 0.0) + (0.0 if firing else CANNON_FIRE),
+	}
+	var room := CANNON_LANE_REACH + 14.0
+	if lane - room >= LANE_TOP or lane + room <= LANE_BOTTOM:
+		hazard["ground"] = lane
+		hazard["reach"] = CANNON_LANE_REACH
+	else:
+		hazard["block"] = true
+	hazards.append(hazard)
+	return hazards
+
+
 ## 招式二:咒力滿盈時是近身的黑閃拳;平常是「我也可以!」,已經附刀了就不再放一次。
 func ai_skill2_ready() -> bool:
 	if skill2_empowered():
@@ -424,7 +481,7 @@ func ai_skill2_range() -> float:
 func ai_wants_attack() -> bool:
 	if _iai_follow <= 0.0 or opponent == null or opponent.state != State.LAUNCHED or opponent.is_invulnerable():
 		return false
-	return state in [State.IDLE, State.MOVE] and absf(opponent.global_position.x - global_position.x) <= 170.0
+	return state in [State.IDLE, State.MOVE] and lane_hits(opponent) and absf(opponent.global_position.x - global_position.x) <= 170.0
 
 
 func _start_super() -> void:
@@ -452,6 +509,8 @@ func _tick_attack(delta: float) -> void:
 
 
 ## 第四下:舉刀之後整個人衝出去,斬過對手、停在對方身後。沒斬到人就衝到底。
+## 縱深:只斬自己這條線(舉刀時基底的 _lane_assist 會稍微往對手靠);衝出去之後不換線,
+## 對手往裡或往外走開就會從旁邊衝過去。
 func _tick_rush(delta: float) -> void:
 	var time := _state_time - RUSH_WINDUP
 	if time < 0.0 or _rush_done:
@@ -463,7 +522,7 @@ func _tick_rush(delta: float) -> void:
 		_spawn_dust(global_position, 3, 0.5)
 	velocity.x = facing * RUSH_SPEED
 	_leave_trail(delta)
-	if not _rush_hit and _rect_hits_opponent(global_position + Vector2(facing * 40.0, -60.0), RUSH_SIZE):
+	if not _rush_hit and _rect_hits_opponent(Vector2(global_position.x + facing * 40.0, ground_y - 60.0), RUSH_SIZE):
 		_rush_hit = true
 		_rush_stop_x = clampf(opponent.global_position.x + facing * RUSH_PASS, arena_min_x, arena_max_x)
 		_cut_effect(opponent.global_position, 1.25)
@@ -505,7 +564,9 @@ func _leave_trail(delta: float) -> void:
 
 # ---------- 一刀斬 ----------
 
-## 壓低身體把刀收在腰間,一瞬間閃到對手面前往上斬。被防禦住的話對手不會浮空。
+## 壓低身體把刀收在腰間,一瞬間閃到對手面前往上斬。
+## 縱深:對手差在 IAI_LANE_REACH 以內,衝到他面前的那一刻就閃到他那條線上斬(之後的追打不必再對齊);
+## 差更多的話照原本的線衝過去,揮空。
 func _start_iai() -> void:
 	_face_opponent()
 	_iai = Iai.WINDUP
@@ -534,8 +595,9 @@ func _tick_iai(delta: float) -> void:
 	velocity.x = facing * IAI_SPEED
 	_iai_time -= delta
 	_leave_trail(delta)
-	if _rect_hits_opponent(global_position + Vector2(facing * 60.0, -60.0), IAI_SIZE):
+	if _rect_hits_opponent(Vector2(global_position.x + facing * 60.0, ground_y - 60.0), IAI_SIZE, NAN, IAI_LANE_REACH):
 		velocity.x = 0.0
+		join_lane(opponent)
 		_cut_effect(opponent.global_position, 1.1)
 		if _land(_iai_move):
 			screen_shake.emit(6.0)
@@ -566,15 +628,19 @@ func _release_speech() -> void:
 		tween.tween_property(wave, "position:x", wave.position.x + facing * 160.0, 0.3)
 		tween.parallel().tween_property(wave, "modulate:a", 0.0, 0.3)
 		tween.tween_callback(wave.queue_free)
-	var center := global_position + Vector2(SPEECH_OFFSET.x * facing, SPEECH_OFFSET.y)
-	if _rect_hits_opponent(center, SPEECH_SIZE):
+	# 判定算在自己腳下這條線上;聲波往裡、往外也擴散,縱深上比一般招式寬
+	var center := Vector2(global_position.x + SPEECH_OFFSET.x * facing, ground_y + SPEECH_OFFSET.y)
+	if _rect_hits_opponent(center, SPEECH_SIZE, NAN, SPEECH_LANE_REACH):
 		opponent.take_hit(_speech_move, self)
 
 
 # ---------- 不准欺負我的朋友! ----------
 
 ## 先原地蓄力,蓄力結束的瞬間向前衝出揮拳。蓄力中被打會中斷,氣不退還。
+## 縱深:蓄力時慢慢往對手那條線靠(FRIEND_LANE_TRACK),出拳之後只打自己這條線;
+## 對手趁蓄力一口氣往裡或往外走開就躲得掉。
 func _start_friend_punch() -> void:
+	_friend_charging = true
 	_callout("不准欺負我的朋友!", BLACK_FLASH_COLOR, "friend_charge")
 	_start_cast(FRIEND_CHARGE + 0.1, FRIEND_CHARGE, _release_friend_punch)
 	# 拳頭上凝聚的咒力:由小變大的暗紅色方塊
@@ -587,7 +653,18 @@ func _start_friend_punch() -> void:
 
 
 func _release_friend_punch() -> void:
+	_friend_charging = false
 	_start_attack(_friend_move, SPECIAL_STEP)
+
+
+func _tick_friend_charge(delta: float) -> void:
+	if not _friend_charging:
+		return
+	if state != State.CAST:
+		_friend_charging = false  # 蓄力被打斷
+		return
+	if opponent != null:
+		lane_toward(opponent.ground_y, FRIEND_LANE_TRACK * delta)
 
 
 # ---------- 我也可以! ----------
@@ -678,6 +755,8 @@ func _tick_rika(delta: float) -> void:
 		target.y += sin(Time.get_ticks_msec() / 260.0) * 6.0
 		_rika_node.global_position = _rika_node.global_position.lerp(target, minf(RIKA_FOLLOW_SPEED * delta, 1.0))
 		_rika_node.scale.x = facing
+	# 里香和憂太在同一條線上:憂太站得比對手外面(畫在前面)的時候,她也要畫在對手前面
+	_rika_node.z_index = z_index
 
 	if _rika_strike_timer >= 0.0:
 		_rika_strike_timer -= delta
@@ -685,7 +764,7 @@ func _tick_rika(delta: float) -> void:
 			_rika_strike()
 
 
-## 普通攻擊命中後,里香稍後追加一擊。「不准欺負我的朋友!」打到對手就是黑閃(防禦擋不住;被無下限這類擋下就不算)。
+## 普通攻擊命中後,里香稍後追加一擊。「不准欺負我的朋友!」打到對手就是黑閃(被無下限這類擋下就不算)。
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 	if move == _friend_move:
 		if target.health < _friend_health:
@@ -699,10 +778,16 @@ func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 func _rika_strike() -> void:
 	if opponent == null or opponent.is_invulnerable():
 		return
-	if global_position.distance_to(opponent.global_position) > RIKA_STRIKE_REACH:
+	# 里香是撲到對手身邊揮爪:左右、高低夠近,而且對手沒有趁這一下走到別條線上才撲得到
+	if not lane_hits(opponent, RIKA_LANE_REACH) or _flat_distance(opponent) > RIKA_STRIKE_REACH:
 		return
 	_rika_claw(opponent, 130.0)
 	opponent.take_hit(_rika_move, self)
+
+
+## 和另一個人的距離:左右加上高低(離各自地面的高度),不把縱深差算成高低差。
+func _flat_distance(other: Fighter) -> float:
+	return Vector2(other.global_position.x - global_position.x, other.height() - height()).length()
 
 
 ## 里香撲到目標身旁揮爪的演出(不含傷害)。
@@ -728,17 +813,18 @@ func _rika_claw(target: Fighter, claw_length: float) -> void:
 
 # ---------- 不准欺負憂太! ----------
 
-## 里香狀態的被動:憂太實際被打中(防禦成功不算)時,有機率由里香把攻擊者拍飛。
+## 里香狀態的被動:憂太實際被打中時,有機率由里香把攻擊者拍飛。
+## 攻擊者要在里香撲得到的地方:左右夠近,縱深也不能差太多(別條線上的飛行道具、式神打中憂太不會觸發)。
 func take_hit(move: AttackData, attacker: Fighter) -> void:
 	var health_before := health
 	super(move, attacker)
-	var was_hit := health < health_before and state != State.GUARD and state != State.KO
+	var was_hit := health < health_before and state != State.KO
 	if was_hit and _rampage_ready and not in_rika_state() and health <= max_health * RAMPAGE_HEALTH:
 		_rampage()
 		return
 	if not was_hit or not in_rika_state() or _cannon != Cannon.NONE:
 		return
-	if attacker.is_invulnerable() or global_position.distance_to(attacker.global_position) > PROTECT_REACH:
+	if attacker.is_invulnerable() or not lane_hits(attacker, PROTECT_LANE_REACH) or _flat_distance(attacker) > PROTECT_REACH:
 		return
 	if GameState.rng.randf() >= (RAMPAGE_PROTECT_CHANCE if _rampaging else protect_chance):
 		return
@@ -801,7 +887,7 @@ func _cannon_charge_point() -> Vector2:
 	return _rika_node.global_position + Vector2(facing * 75.0, -185.0)
 
 
-## 砲擊的起點:里香所在位置、對手身體的高度。
+## 砲擊的起點:里香所在位置、對手身體的高度。里香跟著憂太,所以這個點是以憂太腳下那條線來看的。
 func _cannon_muzzle() -> Vector2:
 	return _rika_node.global_position + Vector2(facing * 70.0, CANNON_HEIGHT - RIKA_FOLLOW_OFFSET.y)
 
@@ -828,7 +914,8 @@ func _tick_cannon(delta: float) -> void:
 	if _cannon_tick <= 0.0:
 		_cannon_tick = CANNON_TICK
 		var center := _cannon_origin + Vector2(_cannon_direction * CANNON_SIZE.x / 2.0, 0)
-		if _rect_hits_opponent(center, CANNON_SIZE):
+		# 光束留在開砲時的那條線上(憂太之後走到哪裡都不影響),縱深上和它的粗細一樣寬
+		if _rect_hits_opponent(center, CANNON_SIZE, _cannon_ground, CANNON_LANE_REACH):
 			opponent.take_hit(_cannon_final_move if _cannon_time <= CANNON_TICK else _cannon_move, self)
 	if _cannon_time <= 0.0:
 		_cancel_cannon()
@@ -842,6 +929,7 @@ func _fire_cannon() -> void:
 	_cannon_tick = 0.0
 	_cannon_direction = facing
 	_cannon_origin = _cannon_muzzle()
+	_cannon_ground = ground_y
 	if is_instance_valid(_cannon_charge_node):
 		_cannon_charge_node.queue_free()
 	_cannon_charge_node = null
@@ -894,7 +982,7 @@ func _update_status() -> void:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
-	if _has_sprite and _buff_time > 0.0 and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH]:
+	if _has_sprite and _buff_time > 0.0 and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK]:
 		_sprite.modulate = Color(0.8, 1.15, 1.5)
 
 # ---------- 開場演出 ----------

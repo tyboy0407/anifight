@@ -3,9 +3,11 @@ extends Fighter
 ## 以兩面宿儺為藍本的角色。氣量上限是 5 格(在 sukuna.tscn 設定 max_energy = 500)。
 ## 普通攻擊:揮兩拳、伸手抓住對手往上拋,人還在半空時再補兩道斬擊。
 ## 解(skill):遠距離斬擊,判定高、飛得遠、傷害低。不耗氣,有冷卻。跳躍中也能放,往斜下方砍。
-## 捌(上 + skill):只有近身才能發動的多段斬擊,傷害高,最後一擊擊飛。耗 1 格氣。
-## 領域展開・伏魔御廚子(下 + special):開放型領域,10 秒內每 0.3 秒就有一道斬擊直接落在對手身上。耗 4 格氣。
-## 裂傷:三個招式的斬擊確實砍中(沒被防禦住)就讓對手多一層裂傷,捌一次給兩層。見 Fighter.lacerate。
+##   沿著放出來那一刻自己站的縱深直直飛,對手往裡或往外走開就躲得掉。
+## 捌(skill2):只有近身(而且在同一條縱深上)才能發動的多段斬擊,傷害高,最後一擊擊飛。耗 1 格氣。
+## 領域展開・伏魔御廚子(super):開放型領域,10 秒內每 0.3 秒就有一道斬擊直接落在對手身上。耗 4 格氣。
+##   整個場地都在領域裡:不管對手站在哪一條縱深、離多遠都砍得到。
+## 裂傷:三個招式的斬擊確實砍中(被無下限這類效果擋下不算)就讓對手多一層裂傷,捌一次給兩層。見 Fighter.lacerate。
 
 const SLASH_COLOR := Color(1.0, 0.95, 0.95)
 const BLOOD_COLOR := Color(0.9, 0.15, 0.2)
@@ -57,14 +59,14 @@ var _air_slash_moves: Array[AttackData] = []
 var _grab_time := 0.0         # 抓著對手,還有幾秒拋出去
 var _toss_done := false       # 這一次抓取已經把人拋上去了
 var _toss_at := 0.0           # 拋出去時這一招已經過了幾秒
-var _health_before_hit := 0   # 這一下打下去之前對手的血量(用來分辨有沒有被擋住)
+var _health_before_hit := 0   # 這一下打下去之前對手的血量(用來分辨有沒有被無下限這類效果擋下)
 
 var _dismantle_cooldown := 0.0
 var _dismantle_time := 0.0
 var _dismantle_velocity := Vector2.ZERO
 var _dismantle_node: ColorRect
 var _dismantle_move: AttackData
-var _floor_y := INF           # 最近一次站在地上時的高度(斜著飛的斬擊砍到地面就消失)
+var _dismantle_ground := 0.0  # 這道斬擊所在的縱深:放出來那一刻腳下的地面(斜著飛的砍到這片地面就消失)
 
 var _cleave_hits_left := 0
 var _cleave_timer := 0.0
@@ -75,7 +77,6 @@ var _cleave_fx: AnimatedSprite2D  # 「捌」正在播的斬擊特效;被打斷�
 
 var _domain_time := 0.0
 var _domain_slash_timer := 0.0
-var _domain_floor_y := 0.0
 var _domain_backdrop: Node2D
 var _domain_move: AttackData
 var _rng := RandomNumberGenerator.new()  # 只用在特效的位置與角度,不影響勝負
@@ -93,7 +94,7 @@ func _ready() -> void:
 	_cleave_move.builds_energy = false
 	_cleave_final_move = AttackData.make(48, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(380, -520), 0.0, true, 0.0)
 	_cleave_final_move.builds_energy = false
-	# 領域的斬擊:傷害低、硬直短(下一刀之前來得及舉手防禦),主要是一層一層疊上去的裂傷
+	# 領域的斬擊:傷害低、硬直短(下一刀之前還來得及動一下、還手),主要是一層一層疊上去的裂傷
 	_domain_move = AttackData.make(10, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(30, 0), 0.14, false, 0.0)
 	_domain_move.builds_energy = false
 
@@ -103,7 +104,7 @@ func _build_moves() -> void:
 	# 一、二:兩拳。整套連段比別人多兩下,每一下的傷害低一點
 	_ground_moves[0].damage = 34
 	_ground_moves[1].damage = 42
-	# 三:伸手抓人。抓到了才會往上拋,被擋住就只是一次普通的攻擊
+	# 三:伸手抓人。抓到了才會往上拋(被無下限這類效果擋下就抓不起來)
 	_grab_move = AttackData.make(22, 0.10, 0.10, 0.30, Vector2(60, -66), Vector2(84, 64), Vector2.ZERO, 0.40, false, 200.0)
 	_ground_moves = [_ground_moves[0], _ground_moves[1], _grab_move]
 	_toss_move = AttackData.make(12, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ZERO, Vector2(40, -800), 0.0, true, 0.0)
@@ -128,8 +129,6 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if is_on_floor():
-		_floor_y = global_position.y
 	_dismantle_cooldown = maxf(_dismantle_cooldown - delta, 0.0)
 	_tick_grab(delta)
 	_tick_dismantle(delta)
@@ -194,18 +193,13 @@ func ai_super_is_safe() -> bool:
 	return _ai_opponent_cannot_interrupt()
 
 
-## 伏魔御廚子的下一刀:直接落在對手身上,走到哪裡都躲不掉,只能防禦。
-func ai_hazards() -> Array[Dictionary]:
-	var hazards: Array[Dictionary] = []
-	if _domain_time > 0.0 and opponent != null:
-		hazards.append({
-			"x": opponent.global_position.x,
-			"half_width": BODY_SIZE.x,
-			"time": maxf(_domain_slash_timer, 0.0),
-			"block": true,
-			"aimed": true,
-		})
-	return hazards
+## 解沿著一條縱深飛、捌要貼身:都用預設的縱深範圍。伏魔御廚子整個場地都砍得到,對手在哪一條線上都可以開。
+func ai_super_lane() -> float:
+	return INF
+
+
+# 伏魔御廚子的斬擊不列進 ai_hazards:它直接落在對手身上,往哪裡走都躲不掉(也沒有防禦可以擋了)。
+# 列進去的話,電腦對手只會站在原地等著被砍;不列,它就照常進攻——在兩刀之間還手是唯一有用的對策。
 
 
 ## 給對手身上多疊幾層裂傷。
@@ -272,8 +266,8 @@ func _show_slash() -> void:
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 	if move != _grab_move or target != opponent:
 		return
-	# 確實抓到(沒被防禦、沒被無下限擋下):把人拉到手邊,頓一下再往上拋
-	if target.health < _health_before_hit and target.state != State.GUARD and target.state != State.KO:
+	# 確實抓到(沒被無下限擋下):把人拉到手邊,頓一下再往上拋
+	if target.health < _health_before_hit and target.state != State.KO:
 		_begin_grab()
 
 
@@ -283,6 +277,8 @@ func _begin_grab() -> void:
 		return
 	_grab_time = GRAB_HOLD
 	velocity.x = 0.0
+	# 拉到手邊:縱深也拉到自己這條線上(抓得到的時候本來就只差一點),之後上拋、空中補刀都在同一條線
+	opponent.join_lane(self)
 	opponent.global_position.x = clampf(global_position.x + facing * GRAB_GAP, arena_min_x, arena_max_x)
 
 
@@ -307,13 +303,14 @@ func _tick_grab(delta: float) -> void:
 		_toss_at = _state_time
 
 
-## 砍向被拋到半空中的對手:斬擊直接落在他身上。對手不在半空中、或離得太遠就落空。
+## 砍向被拋到半空中的對手:斬擊直接落在他身上。對手不在半空中、離得太遠、或不在同一條縱深上就落空。
 func _air_slash(index: int) -> void:
 	Sfx.play("slash")
 	var final := index == _air_slash_moves.size() - 1
 	var airborne := opponent != null and not opponent.is_invulnerable() \
-			and (opponent.state == State.LAUNCHED or not opponent.is_on_floor()) \
-			and absf(opponent.global_position.x - global_position.x) <= AIR_SLASH_REACH
+			and (opponent.state == State.LAUNCHED or not opponent.on_ground()) \
+			and absf(opponent.global_position.x - global_position.x) <= AIR_SLASH_REACH \
+			and lane_hits(opponent)
 	if not airborne:
 		_flash_slash(global_position + Vector2(facing * 95.0, -165.0), Vector2(170, 6), -0.9 * facing, SLASH_COLOR, 0.14)
 		return
@@ -334,7 +331,7 @@ func _release_dismantle() -> void:
 
 ## 跳躍中放的解:往斜下方砍。出手前就落地了的話,照地面上的砍法。
 func _release_air_dismantle() -> void:
-	if is_on_floor():
+	if on_ground():
 		_launch_dismantle(Vector2(facing, 0.0))
 	else:
 		_launch_dismantle(Vector2(facing * cos(DISMANTLE_AIR_ANGLE), sin(DISMANTLE_AIR_ANGLE)))
@@ -345,6 +342,8 @@ func _launch_dismantle(direction: Vector2) -> void:
 	_clear_dismantle()
 	_dismantle_velocity = direction * DISMANTLE_SPEED
 	_dismantle_time = DISMANTLE_LIFETIME
+	# 斬擊留在放出來那一刻的縱深上直直飛:之後自己走開,判定也不會跟著跑;對手往裡、往外走開就躲得掉
+	_dismantle_ground = ground_y
 	var center := global_position + Vector2(DISMANTLE_OFFSET.x * facing, DISMANTLE_OFFSET.y)
 	_dismantle_node = _spawn_rect(DISMANTLE_SIZE, SLASH_COLOR, center)
 	_dismantle_node.rotation = facing * (0.25 + atan2(direction.y, absf(direction.x)))
@@ -359,14 +358,14 @@ func _tick_dismantle(delta: float) -> void:
 	_dismantle_node.position += _dismantle_velocity * delta
 	var center := _dismantle_node.position + DISMANTLE_SIZE / 2.0
 	var diving := _dismantle_velocity.y > 0.0
-	if _rect_hits_opponent(center, DISMANTLE_AIR_SIZE if diving else DISMANTLE_SIZE):
+	if _rect_hits_opponent(center, DISMANTLE_AIR_SIZE if diving else DISMANTLE_SIZE, _dismantle_ground):
 		if _land(_dismantle_move):
 			_lacerate()
 		_clear_dismantle()
-	elif diving and center.y >= _floor_y - 20.0:
-		# 砍進地面
-		_spawn_dust(Vector2(center.x, _floor_y), 5, 0.8)
-		_flash_slash(Vector2(center.x, _floor_y - 6.0), Vector2(120, 5), 0.0, SLASH_COLOR, 0.2)
+	elif diving and center.y >= _dismantle_ground - 20.0:
+		# 砍進地面(它那條縱深的地面)
+		_spawn_dust(Vector2(center.x, _dismantle_ground), 5, 0.8)
+		_flash_slash(Vector2(center.x, _dismantle_ground - 6.0), Vector2(120, 5), 0.0, SLASH_COLOR, 0.2)
 		_clear_dismantle()
 	elif _dismantle_time <= 0.0:
 		_clear_dismantle()
@@ -384,8 +383,10 @@ func _clear_dismantle() -> void:
 func _opponent_in_cleave_range(range_scale: float) -> bool:
 	if opponent == null:
 		return false
-	var offset := opponent.global_position - global_position
-	return absf(offset.x) <= CLEAVE_RANGE * range_scale and absf(offset.y) <= CLEAVE_HEIGHT_TOLERANCE
+	# 高低用各自離地的高度比(畫面上的 y 還含了縱深);縱深要在同一條線附近才砍得到
+	return absf(opponent.global_position.x - global_position.x) <= CLEAVE_RANGE * range_scale \
+			and absf(opponent.height() - height()) <= CLEAVE_HEIGHT_TOLERANCE \
+			and lane_hits(opponent, LANE_REACH * range_scale)
 
 
 func _begin_cleave() -> void:
@@ -441,7 +442,6 @@ func _release_domain() -> void:
 	_end_domain()
 	_domain_time = DOMAIN_DURATION
 	_domain_slash_timer = DOMAIN_SLASH_INTERVAL
-	_domain_floor_y = global_position.y
 	_domain_backdrop = _make_domain_backdrop()
 
 
@@ -464,7 +464,8 @@ func _tick_domain(delta: float) -> void:
 		_end_domain()
 
 
-## 領域裡的一刀:不管對手在哪裡,直接砍在他身上。防禦擋得住;對手倒地、無敵的時候砍不到。
+## 領域裡的一刀:不管對手在哪裡(離多遠、站在哪一條縱深、在不在半空中),直接砍在他身上。
+## 整個場地都在領域裡,所以故意不看縱深。對手倒地、無敵的時候砍不到。
 func _domain_slash() -> void:
 	Sfx.play("slash")
 	if opponent == null:
@@ -502,8 +503,8 @@ func _make_domain_backdrop() -> Node2D:
 		art.add_child(eclipse)
 		var skulls := _sheet_sprite(DOMAIN_FX_DIR, "skulls")
 		if skulls != null:
-			# 圖的對齊點在火焰底下的地面
-			skulls.position = Vector2(0, _domain_floor_y - art.global_position.y)
+			# 圖的對齊點在火焰底下的地面:放在場地縱深的正中間(領域蓋住整個場地,不跟著宿儺站的那條線)
+			skulls.position = Vector2(0, LANE_MID - art.global_position.y)
 			skulls.modulate = Color(1, 1, 1, 0.85)
 			art.add_child(skulls)
 

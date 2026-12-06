@@ -5,16 +5,18 @@ extends Fighter
 ## 被動「天與咒縛」
 ##   沒有氣格(在 toji.tscn 設定 max_energy = 0),所有招式都不耗氣,改用冷卻時間限制。
 ##   移動速度是一般角色的 150%,並且會緩慢回復生命。
-##   幽步冷卻 3 秒、受擊脫出冷卻 10 秒;沒有通用大招(special)。
+##   受擊脫出冷卻 10 秒;沒有通用大招(special)。
 ## 武器
 ##   手上拿的武器決定普通攻擊的連段,開場拿狼牙刀。
 ##   狼牙刀:大砍刀。揮砍兩刀後迴身踢,把對手踢向遠方。
 ##   天逆牟:短刀。連砍四刀後下旋踢,並瞬間閃到對手身後(可以接著追打)。
 ## 招式
-##   招式一(skill):換成狼牙刀;已經拿著狼牙刀就向前旋轉揮砍。
-##   招式二(上 + skill):換成天逆牟;已經拿著天逆牟就瞬身到對手身後揮出一刀,這一刀破防。
-##   大招(下 + special)「咒縛狀態」:10 秒內所有攻擊都破防、傷害 2 倍、
+##   招式一(skill):換成狼牙刀;已經拿著狼牙刀就向前旋轉揮砍(沿著自己站的縱深衝,對手往裡、往外走開就躲得掉)。
+##   招式二(skill2):換成天逆牟;已經拿著天逆牟就瞬身到對手身後揮出一刀。
+##     瞬身會直接站到對手那一條縱深上:對手不管站在哪條線都追得到,是他拉近距離的手段。
+##   大招(super)「咒縛狀態」:10 秒內所有攻擊傷害 2 倍、
 ##   移動速度提升到 200%、受到的傷害減半。結束後冷卻 30 秒。
+## (防禦拿掉之後,「破防」= 擋不住的那個效果已經沒有意義,背刺與咒縛狀態都不再標成破防。)
 
 enum Weapon { CLEAVER, DAGGER }  # 狼牙刀、天逆牟
 
@@ -28,7 +30,6 @@ const DAGGER_SPRITES := "res://assets/characters/toji_dagger"
 # 天與咒縛
 const SPEED_SCALE := 1.5
 const REGEN_PER_SECOND := 1.5     # 每秒回復的生命(些微:150 秒約回 225)
-const TELEPORT_COOLDOWN := 3.0
 const ESCAPE_COOLDOWN := 10.0
 # 換武器、武器招式
 const SWAP_TIME := 0.16           # 換武器的動作時間
@@ -58,13 +59,12 @@ var _backstab_move: AttackData
 var _sweep_move: AttackData              # 天逆牟連段最後的下旋踢
 var _weapon_frames: Array = [null, null] # 各武器的角色素材
 
-var _teleport_cooldown := 0.0
 var _escape_cooldown := 0.0
 var _spin_cooldown := 0.0
 var _backstab_cooldown := 0.0
 var _bind_time := 0.0
 var _bind_cooldown := 0.0
-var _bound_moves: Dictionary = {}  # 原招式 -> 咒縛狀態用的複本(傷害 2 倍、破防)
+var _bound_moves: Dictionary = {}  # 原招式 -> 咒縛狀態用的複本(傷害 2 倍)
 var _regen_bank := 0.0             # 回血還沒滿 1 點的零頭
 var _ai_weapon := Weapon.CLEAVER
 var _ai_weapon_time := 0.0
@@ -121,9 +121,8 @@ func _build_moves() -> void:
 	# 狼牙刀旋轉揮砍:邊前衝邊轉,前後都掃得到
 	_spin_move = AttackData.make(70, 0.10, 0.18, 0.30, Vector2(40, -60), Vector2(240, 96), Vector2(420, -520), 0.0, true, 560.0)
 	_spin_move.color = CLEAVER_COLOR
-	# 天逆牟背刺:破防,打出硬直讓自己接連段
+	# 天逆牟背刺:打出硬直讓自己接連段
 	_backstab_move = AttackData.make(52, 0.07, 0.10, 0.26, Vector2(62, -62), Vector2(112, 56), Vector2(240, 0), 0.36, false, 0.0)
-	_backstab_move.unblockable = true
 	_backstab_move.color = DAGGER_COLOR
 	_equip(weapon)
 
@@ -141,7 +140,6 @@ func _blade(damage: int, startup: float, recovery: float, offset: Vector2, hit_s
 
 
 func reset(spawn_position: Vector2, spawn_facing: int) -> void:
-	_teleport_cooldown = 0.0
 	_escape_cooldown = 0.0
 	_spin_cooldown = 0.0
 	_backstab_cooldown = 0.0
@@ -155,7 +153,6 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	_teleport_cooldown = maxf(_teleport_cooldown - delta, 0.0)
 	_escape_cooldown = maxf(_escape_cooldown - delta, 0.0)
 	_spin_cooldown = maxf(_spin_cooldown - delta, 0.0)
 	_backstab_cooldown = maxf(_backstab_cooldown - delta, 0.0)
@@ -171,18 +168,9 @@ func move_speed() -> float:
 	return MOVE_SPEED * (BIND_SPEED_SCALE if bound() else SPEED_SCALE)
 
 
-## 幽步與脫出不耗氣,冷卻好了才放得出來。
-func teleport_cost() -> int:
-	return 0 if _teleport_cooldown <= 0.0 else max_energy + 1
-
-
+## 受擊脫出不耗氣,冷卻好了才放得出來。(幽步已經從遊戲裡拿掉了,他那個 3 秒冷卻的版本也一起拿掉。)
 func escape_cost() -> int:
 	return 0 if _escape_cooldown <= 0.0 else max_energy + 1
-
-
-func _start_teleport() -> void:
-	super()
-	_teleport_cooldown = TELEPORT_COOLDOWN
 
 
 func _start_burst() -> void:
@@ -261,7 +249,8 @@ func _try_character_actions() -> bool:
 	return false
 
 
-## 天逆牟:瞬身到對手身後揮出破防的一刀。
+## 天逆牟:瞬身到對手身後揮出一刀。
+## _move_behind_opponent 會連縱深一起換到對手那條線上(自己離地的高度不變),所以出現之後這一刀一定對得上。
 func _start_backstab() -> void:
 	_backstab_cooldown = BACKSTAB_COOLDOWN
 	_afterimage()
@@ -278,7 +267,7 @@ func _start_attack(move: AttackData, combo_step: int) -> void:
 		_attack_anim = "attack3" if move == _sweep_move else ("attack1" if combo_step % 2 == 0 else "attack2")
 
 
-## 下旋踢踢到對手(被防禦住也算)就閃到對手身後。
+## 下旋踢踢到對手就閃到對手身後(連縱深一起對齊到對手那條線上,接著追打才打得到)。
 func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 	if move != _sweep_move or target != opponent:
 		return
@@ -289,6 +278,7 @@ func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 	# 人換邊了,攻擊框也要跟著翻到新的正面
 	var offset := Vector2(move.hitbox_offset.x * facing, move.hitbox_offset.y)
 	_hit_shape.position = offset
+	_hit_base_y = offset.y
 	_hit_visual.position = offset - move.hitbox_size / 2.0
 
 
@@ -333,14 +323,13 @@ func _tick_bind(delta: float) -> void:
 		_bind_cooldown = maxf(_bind_cooldown - delta, 0.0)
 
 
-## 咒縛狀態中:所有攻擊傷害 2 倍,而且破防。
+## 咒縛狀態中:所有攻擊傷害 2 倍。
 func _effective_move(move: AttackData) -> AttackData:
 	if not bound():
 		return move
 	if not _bound_moves.has(move):
 		var copy: AttackData = move.duplicate()
 		copy.damage = int(round(move.damage * BIND_DAMAGE_SCALE))
-		copy.unblockable = true
 		_bound_moves[move] = copy
 	return _bound_moves[move]
 
@@ -377,6 +366,21 @@ func ai_skill2_ready() -> bool:
 	return true
 
 
+## 縱深:旋轉揮砍沿著自己站的那條線衝,要對齊才打得到;換武器不必打到人。
+func ai_skill_lane() -> float:
+	return LANE_REACH if weapon == Weapon.CLEAVER else INF
+
+
+## 背刺會瞬身到對手那條縱深上,換武器不必打到人:縱深差多少都可以按。
+func ai_skill2_lane() -> float:
+	return INF
+
+
+## 咒縛狀態是強化自己,不必對齊。
+func ai_super_lane() -> float:
+	return INF
+
+
 ## 冷卻好了就想進入咒縛狀態;施法會被打斷,所以挑對手打不到的時候。
 func ai_wants_super() -> bool:
 	return super_cost() == 0
@@ -402,7 +406,7 @@ func _update_status() -> void:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
-	if _has_sprite and bound() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
+	if _has_sprite and bound() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.CAST]:
 		_sprite.modulate = Color(1.45, 0.8, 0.75)
 
 # ---------- 開場演出 ----------

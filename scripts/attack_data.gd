@@ -16,7 +16,7 @@ extends Resource
 @export var launches: bool = false
 ## launches 的招式專用:對手不是飛出去就倒地,而是落地後一路翻滾彈跳到場邊,沿途揚起沙土
 @export var tumbles: bool = false
-## 破防:對手防禦也擋不住,照樣受到完整傷害與硬直
+## 以前的「破防」(防禦也擋不住)。防禦已經拿掉,這個欄位現在沒有作用,留著只是讓舊的招式設定不必改。
 @export var unblockable: bool = false
 ## 不受連段上限限制:打到第十下以後也不會強制把對手擊飛(一口氣連打很多下的大招用)
 @export var ignores_combo_limit: bool = false

@@ -7,11 +7,16 @@ extends Fighter
 ##   場上有式神時持續回復氣量。
 ## 招式
 ##   式神「鷲」(skill,2 格):召喚貓頭鷹式神 15 秒,定期俯衝攻擊對手。
-##   式神「玉犬」(上 + skill,2 格):召喚狼犬式神 15 秒,定期撲咬對手。
-##   式神合擊(下 + special,不耗氣):鷲與玉犬同時在場才能使用。
+##   式神「玉犬」(skill2,2 格):召喚狼犬式神 15 秒,定期撲咬對手。
+##   式神合擊(super,不耗氣):鷲與玉犬同時在場才能使用。
 ##     兩隻式神合力攻擊對手,並讓自己進入「咒力高漲」20 秒。
 ## 咒力高漲
 ##   自己與式神的傷害提高,所有氣量回復量大幅提高。期間不能再用式神合擊。
+## 縱深(場地有前後之後)
+##   式神平常跟在主人身邊(主人那條線)。出手時不管對手站在哪條線都會找過去,但衝出去的那一刻
+##   就認定了對手當時所在的線:俯衝、撲咬的途中(約 0.2 秒)往裡或往外走開就躲得掉,
+##   預兆(閃爍)就是提醒對手該走了。式神的判定在縱深上比一般招式寬一點(SHIKIGAMI_LANE_REACH)。
+##   式神合擊是咬住不放的追擊:一路追著對手,換線也甩不掉。
 
 const OWL_COLOR := Color(1.0, 0.86, 0.4)
 const DOG_COLOR := Color(0.94, 0.94, 0.98)
@@ -27,6 +32,7 @@ const PASSIVE_ENERGY_PER_SECOND := 8.0
 const FOLLOW_SPEED := 8.0
 const SHIKIGAMI_RECOVER := 0.3
 const RETRY_DELAY := 0.3       # 對手無敵時,過一會再試著出手
+const SHIKIGAMI_LANE_REACH := 40.0  # 式神這一下在縱深上打得到多遠:衝出去之後要一直往裡或往外走才躲得掉
 # 鷲:停在主人後上方,先往上拉高當預兆,再俯衝
 const OWL_HOVER := Vector2(-45, -215)
 const OWL_FIRST_ATTACK := 1.0
@@ -70,6 +76,7 @@ class Shikigami:
 	var to := Vector2.ZERO
 	var move: AttackData
 	var homing := false      # 攻擊途中是否持續追著對手
+	var ground := 0.0        # 所在的縱深:跟隨時是主人的,衝出去的那一刻換成對手當時的(見 _strike_point)
 	var moving := false      # 跟隨主人時是不是還在趕路(玉犬用來決定站著還是跑)
 
 	func active() -> bool:
@@ -89,7 +96,6 @@ var _combine_timer := 0.0
 var _surge_time := 0.0
 var _regen := 0.0  # 尚未滿 1 點的回復量
 var _powered_moves: Dictionary = {}  # 原招式 -> 咒力高漲時的複本
-var _ground_y := 0.0
 
 var _status_label: Label
 
@@ -99,7 +105,6 @@ var _status_label: Label
 func _ready() -> void:
 	super()
 	_preload_sheet(SUMMONS_FX_DIR)
-	_ground_y = global_position.y
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -134,14 +139,11 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_combine = Combine.NONE
 	_surge_time = 0.0
 	_regen = 0.0
-	_ground_y = spawn_position.y
 	super(spawn_position, spawn_facing)
 
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if is_on_floor():
-		_ground_y = global_position.y
 	_surge_time = maxf(_surge_time - delta, 0.0)
 	_tick_shikigami(_owl, delta, true)
 	_tick_shikigami(_dog, delta, false)
@@ -179,6 +181,46 @@ func ai_energy_reserve() -> int:
 ## 兩隻式神同時在場的時間不長,湊齊了就優先放合擊。
 func ai_wants_super() -> bool:
 	return can_combine() and opponent != null and not opponent.is_invulnerable()
+
+
+## 電腦操作時:式神已經在場、或氣不夠召喚(2 格)的時候不要白按。
+func ai_skill_range() -> float:
+	return INF if not _owl.active() and energy >= SUMMON_COST else 0.0
+
+
+func ai_skill2_ready() -> bool:
+	return not _dog.active() and energy >= SUMMON_COST
+
+
+## 召喚不用對準對手;式神合擊會一路追著對手,站在哪條線都打得到。
+func ai_skill_lane() -> float:
+	return INF
+
+
+func ai_skill2_lane() -> float:
+	return INF
+
+
+func ai_super_lane() -> float:
+	return INF
+
+
+## 式神已經衝出去的這一下:落點和那條線都定了,告訴對手往裡或往外走開。
+## (合擊是追著人跑的,躲不掉,不列。)
+func ai_hazards() -> Array[Dictionary]:
+	var hazards: Array[Dictionary] = []
+	for shikigami: Shikigami in [_owl, _dog]:
+		if not shikigami.active() or shikigami.phase != Phase.STRIKE or shikigami.homing:
+			continue
+		var width := OWL_HIT_SIZE.x if shikigami == _owl else DOG_HIT_SIZE.x
+		hazards.append({
+			"x": shikigami.to.x,
+			"half_width": width / 2.0,
+			"time": maxf(shikigami.strike_time - shikigami.phase_time, 0.0),
+			"ground": shikigami.ground,
+			"reach": SHIKIGAMI_LANE_REACH,
+		})
+	return hazards
 
 
 # ---------- 被動與咒力高漲 ----------
@@ -238,7 +280,7 @@ func _summon_owl() -> void:
 func _summon_dog() -> void:
 	_callout("玉犬", DOG_COLOR)
 	Sfx.play("shikigami", 1)
-	_summon(_dog, _make_dog(), Vector2(global_position.x + DOG_HEEL * facing, _ground_y), DOG_FIRST_ATTACK)
+	_summon(_dog, _make_dog(), Vector2(global_position.x + DOG_HEEL * facing, ground_y), DOG_FIRST_ATTACK)
 
 
 func _summon(shikigami: Shikigami, node: Node2D, at: Vector2, first_attack: float) -> void:
@@ -247,13 +289,14 @@ func _summon(shikigami: Shikigami, node: Node2D, at: Vector2, first_attack: floa
 	shikigami.time = SHIKIGAMI_DURATION
 	shikigami.attack_timer = first_attack
 	shikigami.phase = Phase.FOLLOW
+	shikigami.ground = ground_y
 	node.global_position = at
 	# 從影子裡冒出來
 	node.modulate.a = 0.0
 	node.create_tween().tween_property(node, "modulate:a", 1.0, 0.2)
 	# 地上裂開一道影子的漩渦。沒有點陣特效時是一條深色的色塊
-	if _spawn_effect("summon", Vector2(at.x, _ground_y), _bright(SHADOW_COLOR), 0.8) == null:
-		var shadow := _spawn_rect(Vector2(110, 14), Color(0.05, 0.05, 0.1, 0.8), Vector2(at.x, _ground_y - 4), 0)
+	if _spawn_effect("summon", Vector2(at.x, ground_y), _bright(SHADOW_COLOR), 0.8) == null:
+		var shadow := _spawn_rect(Vector2(110, 14), Color(0.05, 0.05, 0.1, 0.8), Vector2(at.x, ground_y - 4), 0)
 		var tween := shadow.create_tween()
 		tween.tween_property(shadow, "modulate:a", 0.0, 0.4)
 		tween.tween_callback(shadow.queue_free)
@@ -335,6 +378,8 @@ func _tick_shikigami(shikigami: Shikigami, delta: float, is_owl: bool) -> void:
 			shikigami.phase_time -= delta
 			if shikigami.phase_time <= 0.0:
 				shikigami.phase = Phase.FOLLOW
+	# 前後順序:式神所在的線比對手裡面,就畫在對手後面
+	node.z_index = 1 if opponent == null or shikigami.ground >= opponent.ground_y else 0
 	# 動畫:衝出去時鷲收翅俯衝、玉犬奔跑;玉犬跟上主人的途中也用跑的
 	var rushing := shikigami.phase == Phase.STRIKE or (not is_owl and shikigami.phase == Phase.FOLLOW and shikigami.moving)
 	if is_owl:
@@ -343,14 +388,15 @@ func _tick_shikigami(shikigami: Shikigami, delta: float, is_owl: bool) -> void:
 		_summon_play(node, "dog_run" if rushing else "dog")
 
 
-## 回到主人身邊:鷲在後上方盤旋,玉犬在前方地面。
+## 回到主人身邊:鷲在後上方盤旋,玉犬在前方地面。主人往裡、往外走,牠們也跟著換線。
 func _follow(shikigami: Shikigami, delta: float, is_owl: bool) -> void:
+	shikigami.ground = ground_y
 	var target: Vector2
 	if is_owl:
 		target = global_position + Vector2(OWL_HOVER.x * facing, OWL_HOVER.y)
 		target.y += sin(Time.get_ticks_msec() / 220.0) * 8.0
 	else:
-		target = Vector2(clampf(global_position.x + DOG_HEEL * facing, arena_min_x, arena_max_x), _ground_y)
+		target = Vector2(clampf(global_position.x + DOG_HEEL * facing, arena_min_x, arena_max_x), ground_y)
 	shikigami.moving = absf(target.x - shikigami.node.global_position.x) > 18.0
 	shikigami.node.global_position = shikigami.node.global_position.lerp(target, minf(FOLLOW_SPEED * delta, 1.0))
 	shikigami.node.scale = Vector2(facing, 1.0)
@@ -369,9 +415,12 @@ func _begin_attack(shikigami: Shikigami, windup: float, strike_time: float, move
 
 
 ## 這一下要衝到哪裡:鷲撞向對手胸口,玉犬撲到對手腳邊(對手在空中就跳起來咬)。
+## 同時記下對手這一刻所在的縱深:式神衝到那條線上,判定也算在那條線(對手之後走開就咬不到;
+## 合擊時每一格都重新瞄準,所以甩不掉)。
 func _strike_point(shikigami: Shikigami, is_owl: bool) -> Vector2:
 	if opponent == null:
 		return shikigami.node.global_position
+	shikigami.ground = opponent.ground_y
 	if is_owl:
 		return opponent.global_position + Vector2(0, -60)
 	var side := signf(opponent.global_position.x - shikigami.node.global_position.x)
@@ -384,7 +433,7 @@ func _shikigami_center(shikigami: Shikigami, is_owl: bool) -> Vector2:
 
 func _shikigami_hit(shikigami: Shikigami, is_owl: bool) -> void:
 	var center := _shikigami_center(shikigami, is_owl)
-	if not _rect_hits_opponent(center, OWL_HIT_SIZE if is_owl else DOG_HIT_SIZE):
+	if not _rect_hits_opponent(center, OWL_HIT_SIZE if is_owl else DOG_HIT_SIZE, shikigami.ground, SHIKIGAMI_LANE_REACH):
 		return
 	_impact(opponent.global_position + Vector2(0, -60), OWL_COLOR if is_owl else DOG_COLOR, 4, 110.0)
 	opponent.take_hit(_powered(shikigami.move), self)
@@ -431,7 +480,7 @@ func _tick_combine(delta: float) -> void:
 	_combine_timer -= delta
 	if _combine_timer > 0.0:
 		return
-	# 最後一擊:兩隻式神從兩側同時夾擊
+	# 最後一擊:兩隻式神從兩側同時夾擊。牠們一路咬著對手不放,對手換到哪條線都一樣(不看縱深)
 	_combine = Combine.NONE
 	for shikigami: Shikigami in [_owl, _dog]:
 		shikigami.phase = Phase.RECOVER
@@ -444,6 +493,8 @@ func _tick_combine(delta: float) -> void:
 	_owl.node.scale.x = 1.0
 	_dog.node.global_position = opponent.global_position + Vector2(70, 0)
 	_dog.node.scale.x = -1.0
+	_owl.ground = opponent.ground_y
+	_dog.ground = opponent.ground_y
 	_impact(chest, OWL_COLOR, 5, 200.0)
 	_impact(chest, DOG_COLOR, 5, 160.0)
 	opponent.take_hit(_powered(_combine_final_move), self)
@@ -539,7 +590,7 @@ func _update_status() -> void:
 func _update_visual() -> void:
 	super()
 	_hair.visible = _eye.visible
-	if _has_sprite and in_surge() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.DASH, State.CAST]:
+	if _has_sprite and in_surge() and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK, State.CAST]:
 		_sprite.modulate = Color(0.85, 0.95, 1.6)
 
 # ---------- 開場演出 ----------

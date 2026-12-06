@@ -158,21 +158,23 @@ def mid() -> np.ndarray:
 
 
 def ground() -> np.ndarray:
-    width, height = 96, 40
+    # 地面有縱深(角色可以往裡、往外走):從地平線一路鋪到畫面底,越靠近鏡頭的石板越大
+    width, height = 96, 72
     image = canvas(width, height)
     fill(image, 0, 0, width, height, (62, 56, 76))
     fill(image, 0, 0, width, 2, (112, 104, 128))   # 最上緣受光
     fill(image, 0, 2, width, 1, (84, 78, 100))
-    # 石板:三排,隔排錯開半塊;越下面越暗
-    rows = [(3, 11, (62, 56, 76)), (14, 12, (54, 49, 68)), (26, 14, (46, 42, 60))]
-    for index, (y, h, color) in enumerate(rows):
+    # 石板:六排,隔排錯開半塊;越下面(越近)越高、越寬、越暗。(y, 高, 石板寬, 顏色)
+    rows = [(3, 6, 16, (70, 64, 86)), (9, 8, 24, (66, 60, 81)), (17, 10, 24, (62, 56, 76)),
+            (27, 12, 32, (57, 52, 71)), (39, 14, 48, (52, 47, 66)), (53, 19, 48, (46, 42, 60))]
+    for index, (y, h, slab, color) in enumerate(rows):
         fill(image, 0, y, width, h, color)
         fill(image, 0, y + h - 1, width, 1, (34, 31, 46))
-        for x in range(12 if index % 2 else 0, width + 24, 24):
+        for x in range(slab // 2 if index % 2 else 0, width + slab, slab):
             fill(image, x, y, 1, h, (34, 31, 46))
             fill(image, x + 1, y, 1, 1, tuple(min(c + 16, 255) for c in color))
     # 零星的小石子與裂痕
-    for _ in range(14):
+    for _ in range(26):
         x, y = int(rng.integers(0, width)), int(rng.integers(4, height - 2))
         image[y, x] = (38, 35, 50, 255)
     return image
@@ -256,16 +258,18 @@ def grove_mid() -> np.ndarray:
 
 
 def grove_ground() -> np.ndarray:
-    width, height = 96, 40
+    # 和第一個場景一樣,地面從地平線鋪到畫面底
+    width, height = 96, 72
     image = canvas(width, height)
     fill(image, 0, 0, width, height, (60, 52, 50))
     fill(image, 0, 0, width, 2, (98, 112, 88))    # 最上緣一層青苔受光
     fill(image, 0, 2, width, 1, (70, 82, 66))
-    # 踩實的泥土:越下面越暗
-    for y, h, color in [(3, 11, (66, 57, 54)), (14, 12, (56, 49, 48)), (26, 14, (46, 41, 42))]:
+    # 踩實的泥土:越下面(越近)越暗
+    for y, h, color in [(3, 8, (72, 62, 58)), (11, 10, (66, 57, 54)), (21, 13, (61, 53, 51)),
+                        (34, 16, (56, 49, 48)), (50, 22, (46, 41, 42))]:
         fill(image, 0, y, width, h, color)
     # 落葉、小石子與幾道淺淺的溝
-    for _ in range(22):
+    for _ in range(40):
         x, y = int(grove_rng.integers(0, width)), int(grove_rng.integers(4, height - 2))
         kind = grove_rng.random()
         if kind < 0.5:

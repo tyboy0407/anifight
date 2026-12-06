@@ -95,8 +95,9 @@ func _ready() -> void:
 	_hint_label.anchor_top = 1.0
 	_hint_label.anchor_bottom = 1.0
 	_hint_label.anchor_right = 1.0
-	_hint_label.offset_top = -56
-	_hint_label.offset_bottom = -8
+	# 貼著畫面底:場地有縱深之後,角色最外面可以站到離畫面底不遠的地方,提示再高就會蓋到腳
+	_hint_label.offset_top = -44
+	_hint_label.offset_bottom = -2
 	_hint_label.modulate = Color(1, 1, 1, 0.75)
 
 
