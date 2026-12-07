@@ -4,10 +4,16 @@ extends Fighter
 ##
 ## 特殊機制「武器系統」
 ##   手上的武器決定普通攻擊與招式二。切換鍵(swap)輪流換成 雙匕首 → 長槍 → 雙槍,每次切換後冷卻 5 秒。
-##   雙匕首:抬手向前揮擊、踢一腳、繞到對手身後 X 斬(踢中了才繞,最後一下擊飛)。
+##   雙匕首:抬手向前揮擊、踢一腳、繞到對手身後 X 斬(踢中了才繞,擊飛)、雙匕首由下往上挑(把人挑得更高)。
+##          拿著雙匕首時移動速度 +10%。
 ##   長槍:  向前連刺三下,接一記半月形的橫掃(上下也掃得到,擊飛)。
 ##   雙槍:  向前開兩槍、後跳迴旋轉身再開一槍、跳起來滯空往斜下方連開三槍(最後一槍擊倒)。
 ##          槍擊只打自己站的那條縱深,打得很遠但每一槍傷害低。
+## 「武器連擊」
+##   地面的普通攻擊打到一半(有沒有打中都可以)按切換鍵:不是單純換武器,而是邊換邊出一招。之後切換的冷卻是 10 秒。
+##   雙匕首 → 長槍:向前衝刺,衝到一半換成長槍刺中對手、挑過頭頂砸在自己身後的地上,對手陷進地面 1 秒動彈不得。
+##   長槍 → 雙槍:  長槍由下往上把對手挑到空中,換成雙槍對著空中的他連開五槍(最後一槍擊落)。
+##   雙槍 → 雙匕首:照搖桿的方向短距離瞬移(沒推就是往前),換成雙匕首斬擊身邊一圈,被斬到的人會浮在半空一下子。
 ## 招式一(skill,1 格)「隱身」
 ##   3 秒內對手看不到他(走動時地上有淡淡的腳步灰塵),但還是打得到;被打中就現形。
 ##   隱身中按普通攻擊:瞬身到對手背後出手,同時解除隱身。
@@ -23,6 +29,8 @@ extends Fighter
 ## 單機時電腦操作的成振宇對玩家是看不到的,玩家自己操作的是半透明。判定、位置兩邊完全一樣。
 
 enum Weapon { DAGGER, SPEAR, GUN }
+## 武器連擊:RUSH 雙匕首→長槍、RISE 長槍→雙槍、BLINK 雙槍→雙匕首
+enum Link { NONE, RUSH, RISE, BLINK }
 
 const WEAPON_NAMES: Array[String] = ["雙匕首", "長槍", "雙槍"]
 const WEAPON_COLORS: Array[Color] = [Color(0.72, 0.6, 1.0), Color(0.6, 0.82, 1.0), Color(1.0, 0.86, 0.5)]
@@ -35,6 +43,40 @@ const BURN_COLOR := Color(1.0, 0.55, 0.2)
 const SWAP_COOLDOWN := 5.0
 const SWAP_COOLDOWN_MASTER := 2.0   # 拿到「武器大師」之後
 const SWAP_TIME := 0.14
+# 武器連擊
+const LINK_COOLDOWN := 10.0         # 觸發武器連擊之後,切換的冷卻
+const LINK_COOLDOWN_MASTER := 4.0   # 拿到「武器大師」之後
+const DAGGER_SPEED := 1.1           # 拿著雙匕首時的移動速度倍率
+# 雙匕首 → 長槍:衝刺、刺中、挑過頭頂砸在身後
+const RUSH_SPEED := 880.0
+const RUSH_STOP := 105.0            # 衝到離對手這麼近就不再往前(不然會衝過頭)
+const RUSH_EQUIP_AT := 0.07         # 衝到這時候換成長槍
+const RUSH_HIT_FROM := 0.09
+const RUSH_HIT_TO := 0.27
+const RUSH_END := 0.50
+const RUSH_SIZE := Vector2(170, 190)  # 刺擊的範圍(很高:連段裡被打到半空的人也刺得到)
+const RUSH_SLAM := 110              # 砸在地上那一下(刺中那一下的傷害在 _rush_hit)
+const RUSH_PIN := 1.0               # 對手陷在地面裡多久
+const RUSH_SINK := 36.0
+# 長槍 → 雙槍:上挑、換槍、對空連射
+const RISE_STEP_TIME := 0.10        # 上挑時往前踏多久
+const RISE_STEP_SPEED := 500.0
+const RISE_HIT_FROM := 0.10
+const RISE_HIT_TO := 0.20
+const RISE_SIZE := Vector2(210, 200)
+const RISE_EQUIP_AT := 0.26
+const RISE_SHOTS: Array[float] = [0.34, 0.43, 0.52, 0.61, 0.70]
+const RISE_END := 0.95
+const RISE_MISS_END := 0.50         # 沒挑到人:換好槍就收招,不開槍
+const RISE_REACH := 460.0           # 對空的槍擊打得到身前多遠
+const RISE_LANE := 60.0
+# 雙槍 → 雙匕首:瞬移、斬擊身邊一圈
+const BLINK_DISTANCE := 200.0
+const BLINK_LANE := 65.0            # 搖桿往裡 / 往外推時,縱深上移動多少
+const BLINK_HIT_FROM := 0.05
+const BLINK_HIT_TO := 0.17
+const BLINK_END := 0.38
+const BLINK_SIZE := Vector2(250, 130)
 # 隱身
 const STEALTH_COST := 100
 const STEALTH_TIME := 3.0
@@ -88,7 +130,7 @@ const CARDS: Array[Dictionary] = [
 	{"id": "intelligence", "name": "智力", "text": "氣量累積速度 +30%", "color": Color(0.5, 0.65, 1.0)},
 	{"id": "mana", "name": "魔力容量", "text": "氣量上限 +1 格\n並立刻獲得 1 格", "color": Color(0.45, 0.55, 1.0)},
 	{"id": "assassin", "name": "暗殺者", "text": "隱身延長到 5 秒\n隱身背刺的第一擊傷害 +80%", "color": Color(0.7, 0.5, 1.0)},
-	{"id": "arsenal", "name": "武器大師", "text": "切換武器的冷卻\n5 秒 → 2 秒", "color": Color(0.95, 0.85, 0.55)},
+	{"id": "arsenal", "name": "武器大師", "text": "切換武器的冷卻\n5 秒 → 2 秒\n武器連擊 10 秒 → 4 秒", "color": Color(0.95, 0.85, 0.55)},
 	{"id": "dagger", "name": "短劍精通", "text": "雙匕首的攻擊傷害 +25%", "color": Color(0.72, 0.6, 1.0)},
 	{"id": "spear", "name": "長槍精通", "text": "長槍的攻擊傷害 +25%\n架式延長到 1.6 秒", "color": Color(0.6, 0.82, 1.0)},
 	{"id": "gun", "name": "槍械精通", "text": "雙槍的攻擊傷害 +25%\n賦魔延長到 9 秒", "color": Color(1.0, 0.8, 0.45)},
@@ -105,6 +147,7 @@ var _air_moves: Array[AttackData] = []     # 各武器的空中攻擊
 var _weapon_frames: Array = [null, null, null]
 var _kick_move: AttackData                 # 雙匕首第二下(踢中了,第三下才繞到背後)
 var _cross_move: AttackData                # 雙匕首第三下:X 斬
+var _upcut_move: AttackData                # 雙匕首第四下:由下往上挑
 var _crescent_move: AttackData             # 長槍第四下:半月橫掃
 var _spin_move: AttackData                 # 迴旋斬
 var _shot_moves: Array[AttackData] = []    # 走攻擊框的槍擊(地面三槍、空中一槍)
@@ -112,6 +155,17 @@ var _gun_air_move: AttackData              # 雙槍第四下:整段的時間(判
 var _air_shot: AttackData                  # 斜下方的槍擊
 var _air_shot_last: AttackData             # 最後一槍:擊倒
 var _scaled_moves: Dictionary = {}         # 套用卡牌加成後的招式複本
+# 武器連擊:整段自己管,判定不走攻擊框
+var _link_move: AttackData                 # 佔位用(攻擊狀態需要一個招式;startup 是目前這個姿勢要播多久)
+var _rush_hit: AttackData                  # 衝刺刺中的那一下
+var _rise_hit: AttackData                  # 上挑
+var _rise_shot: AttackData                 # 對空的槍擊
+var _rise_shot_last: AttackData            # 最後一槍:擊落
+var _blink_hit: AttackData                 # 瞬移後的斬擊
+var _link := Link.NONE
+var _link_stage := 0
+var _link_shots := 0
+var _link_struck := false                  # 這一段的判定出過了(特效只放一次)
 
 var _swap_cooldown := 0.0
 var _stealth_time := 0.0
@@ -124,6 +178,8 @@ var _stance_time := 0.0
 var _counter_time := -1.0                  # 反擊演到第幾秒;-1 是沒有在演
 var _counter_from := Vector2.ZERO          # 反擊開始時對手的位置
 var _counter_hold := Vector2.ZERO          # 舉到最高時對手的位置
+var _throw_link := false                   # 這次的挑起是武器連擊(砸向身後、對手陷進地面),不是架式的反擊
+var _throw_slam := 0                       # 這次砸在地上那一下的傷害
 var _enchant_time := 0.0
 # 升級系統
 var _deck: Array[String] = []              # 還沒拿過的卡牌
@@ -173,11 +229,14 @@ func _build_moves() -> void:
 	var gun := WEAPON_COLORS[Weapon.GUN]
 	# 雙匕首:又快又短。揮擊、踢、(踢中了就繞到背後)X 斬擊飛
 	_kick_move = _tint(AttackData.make(40, 0.06, 0.10, 0.18, Vector2(66, -52), Vector2(92, 44), Vector2(150, 0), 0.36, false, 130.0), dagger)
-	_cross_move = _tint(AttackData.make(74, 0.10, 0.12, 0.28, Vector2(64, -62), Vector2(118, 84), Vector2(220, -560), 0.0, true, 60.0), dagger)
+	_cross_move = _tint(AttackData.make(74, 0.10, 0.12, 0.28, Vector2(64, -62), Vector2(118, 84), Vector2(160, -560), 0.0, true, 60.0), dagger)
+	# 第四下:雙匕首由下往上挑,把剛被 X 斬打起來的人挑得更高(攻擊框很高,人在半空也挑得到)
+	_upcut_move = _tint(AttackData.make(52, 0.07, 0.12, 0.28, Vector2(72, -112), Vector2(124, 184), Vector2(50, -820), 0.0, true, 160.0), dagger)
 	_chains[Weapon.DAGGER] = [
 		_tint(AttackData.make(34, 0.05, 0.10, 0.16, Vector2(62, -66), Vector2(88, 46), Vector2(130, 0), 0.32, false, 120.0), dagger),
 		_kick_move,
 		_cross_move,
+		_upcut_move,
 	]
 	# 長槍:打得遠、比較慢。連刺三下,接半月橫掃
 	_crescent_move = _tint(AttackData.make(82, 0.12, 0.14, 0.32, Vector2(80, -58), Vector2(190, 80), Vector2(330, -600), 0.0, true, 80.0), spear)
@@ -209,6 +268,13 @@ func _build_moves() -> void:
 	# 迴旋斬:邊滑步邊轉,前後都掃得到
 	_spin_move = _tint(AttackData.make(120, 0.08, 0.22, 0.28, Vector2(10, -58), Vector2(230, 96), Vector2(380, -560), 0.0, true, 900.0), dagger)
 	_spin_move.builds_energy = false
+	# 武器連擊的每一下(判定自己算,這裡只有傷害與擊退)
+	_link_move = AttackData.make(0, 1.0, 0.0, 0.0, Vector2(60, -60), Vector2(10, 10), Vector2.ZERO, 0.0, false, 0.0)
+	_rush_hit = _tint(AttackData.make(40, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2.ZERO, 0.5, false, 0.0), spear)
+	_rise_hit = _tint(AttackData.make(46, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(30, -880), 0.0, true, 0.0), spear)
+	_rise_shot = _tint(AttackData.make(16, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(30, 0), 0.30, false, 0.0), gun)
+	_rise_shot_last = _tint(AttackData.make(30, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(160, -380), 0.0, true, 0.0), gun)
+	_blink_hit = _tint(AttackData.make(56, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(20, -560), 0.0, true, 0.0), dagger)
 	_equip(weapon)
 
 
@@ -257,6 +323,8 @@ func reset(spawn_position: Vector2, spawn_facing: int) -> void:
 	_enchant_time = 0.0
 	_kick_landed = false
 	_ambush_bonus = false
+	_link = Link.NONE
+	_throw_link = false
 	_drain_bank = 0.0
 	_ai_weapon_time = 0.0
 	_equip(Weapon.DAGGER)
@@ -352,6 +420,8 @@ func _try_character_actions() -> bool:
 # ---------- 普通攻擊 ----------
 
 func _start_attack(move: AttackData, combo_step: int) -> void:
+	if move != _link_move:
+		_link = Link.NONE
 	var opening := combo_step == 0 or combo_step == -1
 	if stealthed() and opening and opponent != null and puppet_of == null:
 		# 隱身中出手:瞬身到對手背後(人在空中也一樣,落到地上打),解除隱身
@@ -388,6 +458,12 @@ func _on_attack_hit(target: Fighter, move: AttackData) -> void:
 
 
 func _tick_attack(delta: float) -> void:
+	if _link != Link.NONE:
+		_tick_link(delta)
+		return
+	if _can_link() and _pressed("swap"):
+		_start_link()
+		return
 	if _move == _gun_air_move:
 		_tick_gun_air()  # 整段自己管:跳起、滯空、開槍、落地才收招
 	else:
@@ -429,6 +505,9 @@ func _show_slash() -> void:
 	if _move == _cross_move:
 		# X 斬:再補一道反方向的刀光
 		_spawn_effect("slash", global_position + Vector2(0.0, -BODY_SIZE.y * 0.9), Color(_move.color, 1.0).lightened(0.45), 1.0, facing < 0, facing * PI / 2.0, true)
+	elif _move == _upcut_move:
+		# 上挑:由下往上的一道
+		_spawn_effect("uppercut", global_position + Vector2(facing * 30.0, 0.0), _bright(Color(_move.color, 1.0), 1.3), 1.2, facing < 0, 0.0, true)
 	elif _move == _crescent_move:
 		_spawn_effect("ring", global_position + Vector2(facing * 70.0, -40.0), Color(WEAPON_COLORS[Weapon.SPEAR], 0.8), 1.6)
 
@@ -448,6 +527,197 @@ func _effective_move(move: AttackData) -> AttackData:
 		copy.damage = int(round(move.damage * scale_factor))
 		_scaled_moves[key] = copy
 	return _scaled_moves[key]
+
+
+# ---------- 武器連擊 ----------
+
+## 現在按切換鍵會不會變成武器連擊:地面的普通攻擊打到一半(雙槍跳起來的那一段也算),切換沒有在冷卻。
+func _can_link() -> bool:
+	return puppet_of == null and _link == Link.NONE and _swap_cooldown <= 0.0 and state == State.ATTACK \
+			and _combo_step >= 0 and _combo_step < _ground_moves.size()
+
+
+func _start_link() -> void:
+	var kind: Link = [Link.RUSH, Link.RISE, Link.BLINK][weapon]
+	var next: Weapon = ((int(weapon) + 1) % Weapon.size()) as Weapon
+	_end_stealth()
+	_swap_cooldown = LINK_COOLDOWN_MASTER if has_card("arsenal") else LINK_COOLDOWN
+	_start_attack(_link_move, SPECIAL_STEP)
+	_link = kind
+	_link_stage = 0
+	_link_shots = 0
+	_link_struck = false
+	_callout("武器連擊", WEAPON_COLORS[next], "weapon_swap")
+	match kind:
+		Link.RUSH:
+			_face_opponent()
+			_link_pose("special", 0.33)
+			_spawn_dust(global_position, 4, 0.7)
+		Link.RISE:
+			_face_opponent()
+			_link_pose("lift", RISE_EQUIP_AT + 0.14)
+		Link.BLINK:
+			_blink()
+
+
+## 換姿勢:播哪個動畫、大約播多久(循環的動畫是一圈多久)。
+func _link_pose(animation: String, duration: float) -> void:
+	_attack_anim = animation
+	_link_move.startup = duration
+	_anim_restart = true
+
+
+## 連擊途中換上下一把武器:手上一閃。
+func _link_equip(new_weapon: Weapon) -> void:
+	_equip(new_weapon)
+	_spawn_effect("flash", global_position + Vector2(facing * 34.0, -62.0), _bright(WEAPON_COLORS[new_weapon]), 1.0, false, 0.0, true)
+
+
+func _tick_link(delta: float) -> void:
+	_set_hitbox(false)
+	match _link:
+		Link.RUSH:
+			_tick_rush(delta)
+		Link.RISE:
+			_tick_rise(delta)
+		Link.BLINK:
+			_tick_blink(delta)
+
+
+func _end_link() -> void:
+	_link = Link.NONE
+	_end_attack()
+
+
+## 雙匕首 → 長槍:向前衝,衝到一半換成長槍;刺中了就把人挑過頭頂砸在身後(見 _begin_throw)。
+func _tick_rush(delta: float) -> void:
+	var dashing := _link_stage == 0 and _state_time < RUSH_HIT_TO
+	if dashing and opponent != null and lane_hits(opponent, LANE_REACH + 10.0):
+		var ahead := (opponent.global_position.x - global_position.x) * facing
+		dashing = ahead < 0.0 or ahead > RUSH_STOP
+	if dashing:
+		velocity.x = facing * RUSH_SPEED
+	else:
+		_apply_friction(delta)
+	if weapon == Weapon.DAGGER and _state_time >= RUSH_EQUIP_AT:
+		_link_equip(Weapon.SPEAR)
+		_link_pose("special", RUSH_END - RUSH_EQUIP_AT)
+	if _link_stage == 0 and weapon == Weapon.SPEAR and _state_time >= RUSH_HIT_FROM:
+		if not _link_struck:
+			_link_struck = true
+			Sfx.play("swing")
+			_spawn_effect("swish", global_position + Vector2(facing * 100.0, -62.0), _bright(WEAPON_COLORS[Weapon.SPEAR]), 1.3, facing < 0, 0.0, true)
+		if _state_time >= RUSH_HIT_TO:
+			_link_stage = 1
+		elif _rect_hits_opponent(global_position + Vector2(facing * 95.0, -RUSH_SIZE.y / 2.0), RUSH_SIZE, NAN, LANE_REACH + 10.0):
+			_link_stage = 1
+			velocity.x = 0.0
+			var landed := _land(_effective_move(_rush_hit))
+			if state != State.ATTACK:
+				return  # 這一下被對手反制了
+			if landed and opponent.state != State.KO and not opponent.is_invulnerable():
+				_link = Link.NONE
+				_begin_throw(0, RUSH_SLAM, true)
+				return
+	if _state_time >= RUSH_END:
+		_end_link()
+
+
+## 長槍 → 雙槍:長槍由下往上挑,挑到了就換成雙槍,對著空中的對手連開五槍。
+func _tick_rise(delta: float) -> void:
+	if _state_time < RISE_STEP_TIME:
+		velocity.x = facing * RISE_STEP_SPEED
+	else:
+		_apply_friction(delta)
+	if _link_stage == 0 and _state_time >= RISE_HIT_FROM:
+		if not _link_struck:
+			_link_struck = true
+			Sfx.play("swing")
+			_spawn_effect("uppercut", global_position + Vector2(facing * 40.0, 0.0), _bright(WEAPON_COLORS[Weapon.SPEAR], 1.3), 1.3, facing < 0, 0.0, true)
+		if _state_time >= RISE_HIT_TO:
+			_link_stage = 1  # 沒挑到
+		elif _rect_hits_opponent(global_position + Vector2(facing * 100.0, -RISE_SIZE.y / 2.0), RISE_SIZE, NAN, LANE_REACH + 15.0):
+			var landed := _land(_effective_move(_rise_hit))
+			if state != State.ATTACK:
+				return
+			_link_stage = 2 if landed and opponent.state != State.KO else 1
+	if weapon == Weapon.SPEAR and _state_time >= RISE_EQUIP_AT:
+		_link_equip(Weapon.GUN)
+		if _link_stage == 2:
+			_link_pose("volley", 0.18)  # 兩格循環,一格開一槍
+		else:
+			_link_pose("cast", RISE_MISS_END - RISE_EQUIP_AT)
+	if _link_stage == 2 and weapon == Weapon.GUN:
+		while _link_shots < RISE_SHOTS.size() and _state_time >= RISE_SHOTS[_link_shots]:
+			_link_shots += 1
+			_fire_rise_shot(_link_shots == RISE_SHOTS.size())
+			if state != State.ATTACK:
+				return
+	if _state_time >= (RISE_END if _link_stage == 2 else RISE_MISS_END):
+		_end_link()
+
+
+## 對空的一槍:朝對手現在的位置打;打不到(太遠、已經倒地)就朝斜上方打空。
+func _fire_rise_shot(last: bool) -> void:
+	var muzzle := global_position + Vector2(facing * 34.0, -96.0)
+	var end := muzzle + Vector2(facing * 150.0, -250.0)
+	var hits := false
+	if opponent != null and not opponent.is_invulnerable() and lane_hits(opponent, RISE_LANE):
+		var ahead := (opponent.global_position.x - global_position.x) * facing
+		hits = ahead >= -40.0 and ahead <= RISE_REACH
+	if hits:
+		end = opponent.global_position + Vector2(0.0, -BODY_SIZE.y * 0.5)
+	_tracer(muzzle, end)
+	if hits and _land(_effective_move(_rise_shot_last if last else _rise_shot)):
+		_burn(opponent)
+
+
+## 雙槍 → 雙匕首:照搖桿的方向瞬移一小段(人在半空也會落到地上),換成雙匕首。
+func _blink() -> void:
+	var step := _blink_step()
+	_vanish_effect(SHADOW_COLOR)
+	global_position.x = clampf(global_position.x + step.x, arena_min_x, arena_max_x)
+	lane_step(step.y)
+	global_position.y = ground_y
+	velocity = Vector2.ZERO
+	_link_equip(Weapon.DAGGER)
+	_face_opponent()
+	_appear_effect(SHADOW_COLOR)
+	Sfx.play("teleport")
+	_link_pose("spin", BLINK_END)
+
+
+## 瞬移多遠:x 是左右、y 是縱深。玩家照搖桿的方向(沒推就是往前);電腦直接移到對手身邊。
+func _blink_step() -> Vector2:
+	if cpu_driven and opponent != null:
+		var gap := opponent.global_position.x - global_position.x
+		var beside := gap - signf(gap) * 70.0 if absf(gap) > 70.0 else 0.0
+		return Vector2(clampf(beside, -BLINK_DISTANCE, BLINK_DISTANCE), clampf(opponent.ground_y - ground_y, -BLINK_LANE, BLINK_LANE))
+	var push := _move_input()
+	if push == Vector2.ZERO:
+		push = Vector2(facing, 0.0)
+	return Vector2(push.x * BLINK_DISTANCE, push.y * BLINK_LANE)
+
+
+func _tick_blink(_delta: float) -> void:
+	velocity.x = 0.0
+	if _link_stage == 0 and _state_time >= BLINK_HIT_FROM:
+		if not _link_struck:
+			_link_struck = true
+			Sfx.play("swing")
+			var color := Color(WEAPON_COLORS[Weapon.DAGGER], 1.0).lightened(0.3)
+			_spawn_effect("slash", global_position, color, 1.2, facing < 0, 0.0, true)
+			_spawn_effect("slash", global_position, color, 1.2, facing > 0, 0.0, true)
+			_spawn_effect("ring", global_position + Vector2(0.0, -BODY_SIZE.y / 2.0), Color(SHADOW_COLOR, 0.8), 1.5)
+		if _state_time >= BLINK_HIT_TO:
+			_link_stage = 1
+		elif _rect_hits_opponent(global_position + Vector2(0.0, -BLINK_SIZE.y / 2.0), BLINK_SIZE, NAN, SPIN_LANE):
+			_link_stage = 1
+			_land(_effective_move(_blink_hit))
+			if state != State.ATTACK:
+				return
+	if _state_time >= BLINK_END:
+		_end_link()
 
 
 # ---------- 雙槍 ----------
@@ -651,14 +921,23 @@ func _begin_counter() -> void:
 		_start_cast(0.2, 1.0, func() -> void: pass, "attack1")  # 抓不到人:只有閃開
 		return
 	_callout("反擊", WEAPON_COLORS[Weapon.SPEAR])
+	_begin_throw(COUNTER_STAB, COUNTER_SLAM, false)
+
+
+## 用長槍把對手挑起來再砸在地上。stab 是刺進去那一下(0 就是已經另外打過了)、slam 是砸在地上那一下。
+## link 為 true 是武器連擊的版本:挑過頭頂砸在自己身後,對手陷進地面動彈不得,傷害照連段衰減。
+func _begin_throw(stab: int, slam: int, link: bool) -> void:
+	_throw_link = link
+	_throw_slam = slam
 	opponent.begin_scripted()
 	opponent.adopt_ground(ground_y)
-	opponent.scripted_pose("hit", -1, facing)
-	opponent.scripted_impact(-facing, false)
-	opponent.scripted_damage(int(round(COUNTER_STAB * _counter_scale())), self, false)
+	opponent.scripted_pose("hit", -1, -facing if link else facing)
+	if stab > 0:
+		opponent.scripted_impact(-facing, false)
+		opponent.scripted_damage(int(round(stab * _counter_scale())), self, false)
 	_counter_time = 0.0
 	_counter_from = opponent.global_position
-	_counter_hold = Vector2(global_position.x + facing * 26.0, ground_y - COUNTER_HEIGHT)
+	_counter_hold = Vector2(global_position.x + facing * (4.0 if link else 26.0), ground_y - COUNTER_HEIGHT)
 	_start_cast(COUNTER_SLAM_AT + 0.2, INF, func() -> void: pass, "lift")
 
 
@@ -685,6 +964,9 @@ func _tick_counter(delta: float) -> void:
 		opponent.global_position = _counter_hold
 	elif _counter_time < COUNTER_LAND_AT:
 		if _cast_anim != "slam":
+			if _throw_link:
+				facing = -facing  # 轉身,往身後砸
+				grip = Vector2(global_position.x + facing * 100.0, ground_y)
 			_start_cast(COUNTER_END - COUNTER_SLAM_AT, INF, func() -> void: pass, "slam")
 			Sfx.play("swing")
 		var fall := (_counter_time - COUNTER_SLAM_AT) / (COUNTER_LAND_AT - COUNTER_SLAM_AT)
@@ -696,8 +978,48 @@ func _tick_counter(delta: float) -> void:
 		opponent.scripted_impact(-facing, true)
 		_spawn_dust(grip, 10, 1.3)
 		_spawn_effect("ring", grip + Vector2(0, -10.0), WEAPON_COLORS[Weapon.SPEAR], 1.5)
-		if not opponent.scripted_damage(int(round(COUNTER_SLAM * _counter_scale())), self, true):
+		if _throw_link:
+			# 武器連擊:算進連段(傷害照連段衰減),砸完陷在地面裡動彈不得
+			var mastery := MASTERY_SCALE if has_card("spear") else 1.0
+			if not opponent.scripted_combo_damage(int(round(_throw_slam * mastery)), self, true):
+				opponent.end_scripted_pinned(RUSH_PIN, RUSH_SINK)
+				_spawn_crater(grip, RUSH_PIN)
+		elif not opponent.scripted_damage(int(round(_throw_slam * _counter_scale())), self, true):
 			opponent.end_scripted_launched(Vector2(facing * 140.0, -300.0))
+
+
+## 地面被砸出一個坑:後面是黑黑的洞、前面是一圈碎石,蓋住陷在裡面的人的小腿。過 duration 秒淡掉。只有畫面。
+func _spawn_crater(at: Vector2, duration: float) -> void:
+	var hole := Polygon2D.new()
+	hole.polygon = _blob(Vector2(0.0, 16.0), Vector2(60.0, 25.0), 14)
+	hole.color = Color(0.04, 0.04, 0.07, 0.92)
+	hole.z_index = -2  # 在角色後面、影子前面
+	var rim := Node2D.new()
+	rim.z_index = 2    # 在角色前面
+	var rocks: Array[Vector3] = [Vector3(-62, 9, 9), Vector3(-48, 22, 15), Vector3(-28, 34, 16), Vector3(-5, 40, 17),
+		Vector3(20, 37, 16), Vector3(42, 27, 15), Vector3(59, 13, 10)]
+	for rock in rocks:
+		var piece := Polygon2D.new()
+		piece.polygon = _blob(Vector2(rock.x, rock.y), Vector2(rock.z, rock.z * 0.8), 6)
+		piece.color = DEBRIS_COLORS[rim.get_child_count() % 2].lightened(0.08 * (rim.get_child_count() % 3))
+		rim.add_child(piece)
+	for node: Node2D in [hole, rim]:
+		node.position = at
+		get_parent().add_child(node)
+		var tween := node.create_tween()
+		tween.tween_interval(duration)
+		tween.tween_property(node, "modulate:a", 0.0, 0.25)
+		tween.tween_callback(node.queue_free)
+
+
+## 一塊不太圓的多邊形(坑、碎石)。
+func _blob(center: Vector2, radius: Vector2, points: int) -> PackedVector2Array:
+	var outline := PackedVector2Array()
+	for index in points:
+		var angle := TAU * index / points
+		var wobble := 1.0 if index % 2 == 0 else 0.82
+		outline.append(center + Vector2(cos(angle) * radius.x, sin(angle) * radius.y) * wobble)
+	return outline
 
 
 ## 反擊演到一半中斷:把對手放下來。
@@ -807,7 +1129,7 @@ static func card_info(id: String) -> Dictionary:
 
 
 func move_speed() -> float:
-	return MOVE_SPEED * (1.18 if has_card("agility") else 1.0)
+	return MOVE_SPEED * (1.18 if has_card("agility") else 1.0) * (DAGGER_SPEED if weapon == Weapon.DAGGER else 1.0)
 
 
 func _damage_taken_scale() -> float:
@@ -955,7 +1277,14 @@ func _tick_ai_weapon(delta: float) -> void:
 
 
 func ai_wants_swap() -> bool:
-	return _swap_cooldown <= 0.0 and weapon != _ai_weapon and state in [State.IDLE, State.MOVE]
+	if _swap_cooldown > 0.0:
+		return false
+	if state == State.ATTACK:
+		# 武器連擊:普通攻擊打中了才接;雙槍的瞬移要移過去斬得到人才用
+		if not _can_link() or _hit_targets.is_empty() or opponent == null:
+			return false
+		return weapon != Weapon.GUN or absf(opponent.global_position.x - global_position.x) <= BLINK_DISTANCE + 150.0
+	return weapon != _ai_weapon and state in [State.IDLE, State.MOVE]
 
 
 func ai_hidden() -> bool:

@@ -1316,6 +1316,17 @@ func _jinwoo_animations() -> Array:
 			pose(relaxed.merged({"head": v(26, 13), "neck": v(25, 19), "hand_f": v(32, 29), "elbow_f": v(29, 25), "aim_f": Vector2(0.7, 0.7),
 				"hand_b": v(26, 30), "elbow_b": v(23, 25), "aim_b": Vector2(0.5, 0.85)}, true)),
 		]},
+		# 第四段:蹲低、雙刀收在身前下方,由下往上挑(第 1 格挑到)、整個人挺直雙刀舉過頭頂、穩住
+		{"name": "attack4", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged({"head": v(27, 17), "neck": v(26, 23), "hip": v(24, 33), "knee_f": v(30, 40), "knee_b": v(19, 40), "foot_b": v(16, 46),
+				"hand_f": v(33, 34), "elbow_f": v(29, 30), "aim_f": Vector2(0.85, 0.5), "hand_b": v(29, 36), "elbow_b": v(24, 31), "aim_b": Vector2(0.85, 0.5)}, true)),
+			pose(stand.merged({"head": v(27, 13), "neck": v(26, 19), "hand_f": v(37, 21), "elbow_f": null, "aim_f": Vector2(0.6, -0.8),
+				"hand_b": v(35, 25), "elbow_b": null, "aim_b": Vector2(0.7, -0.7)}, true)),
+			pose(stand.merged({"head": v(25, 11), "neck": v(25, 17), "hip": v(25, 30), "hand_f": v(34, 9), "elbow_f": v(33, 15), "aim_f": Vector2(0.2, -1.0),
+				"hand_b": v(28, 9), "elbow_b": v(27, 15), "aim_b": Vector2(-0.15, -1.0)}, true)),
+			pose(stand.merged({"head": v(25, 12), "neck": v(25, 18), "hand_f": v(33, 10), "elbow_f": v(32, 16), "aim_f": Vector2(0.25, -0.97),
+				"hand_b": v(27, 10), "elbow_b": v(26, 16), "aim_b": Vector2(-0.2, -0.98)}, true)),
+		]},
 		# 空中攻擊:刀舉高、往斜下方劈、劈到底(停在最後一格)
 		{"name": "air_attack", "fps": 12, "loop": false, "frames": [
 			pose(air.merged({"hand_f": v(32, 11), "elbow_f": v(31, 17), "aim_f": Vector2(-0.2, -1.0),
@@ -1511,6 +1522,9 @@ func _jinwoo_gun_animations() -> Array:
 	# 落地:兩腳跨開壓低,前手的槍指向前方
 	var landed := {"head": v(25, 14), "neck": v(24, 20), "hip": v(23, 32), "foot_b": v(16, 46), "knee_b": v(19, 40), "knee_f": v(29, 40),
 		"hand_f": v(34, 21), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "hand_b": v(18, 28), "elbow_b": v(19, 24), "aim_b": Vector2(-0.3, 1.0)}
+	# 站著往後仰,兩把槍朝斜上方
+	var skyward := stand.merged({"head": v(22, 12), "neck": v(23, 18), "hip": v(24, 31), "foot_b": v(18, 46), "knee_b": v(20, 39),
+		"hand_f": v(34, 14), "elbow_f": null, "aim_f": Vector2(0.62, -0.78), "hand_b": v(30, 11), "elbow_b": null, "aim_b": Vector2(0.5, -0.87)}, true)
 	var animations := _jinwoo_idle_walk(down_f.merged(down_b))
 	animations.append_array([
 		# 兩把槍交叉舉在面前擋
@@ -1545,6 +1559,11 @@ func _jinwoo_gun_animations() -> Array:
 			pose(lean.merged({"flash_f": true})),
 			pose(lean.merged({"hand_f": v(30, 28), "flash_b": true}, true)),
 			pose(lean.merged({"hand_b": v(33, 22)}, true)),
+		]},
+		# 對空連射(武器連擊,兩格循環):身體往後仰,兩把槍朝斜上方輪流開火
+		{"name": "volley", "fps": 12, "loop": true, "frames": [
+			pose(skyward.merged({"flash_f": true})),
+			pose(skyward.merged({"hand_f": v(33, 15), "hand_b": v(31, 10), "flash_b": true}, true)),
 		]},
 		# 空中攻擊:在半空中前手的槍往前開火(第 0 格開火)、後座力、放平(停在最後一格)
 		{"name": "air_attack", "fps": 12, "loop": false, "frames": [

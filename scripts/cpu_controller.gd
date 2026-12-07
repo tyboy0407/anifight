@@ -628,6 +628,10 @@ func _combo(roll: float, saving: bool, away: String) -> void:
 		if roll < lerpf(0.75, 0.6, sharp):
 			_press("attack", TAP)
 		return
+	# 連段中換武器會變成一招的角色(成振宇的武器連擊)
+	if roll > lerpf(0.9, 0.8, sharp) and me.ai_wants_swap():
+		_press("swap", TAP)
+		return
 	var finisher := lerpf(0.08, 0.24, sharp)
 	if roll < finisher and not saving and me.energy >= Fighter.SPECIAL_COST + me.ai_energy_reserve():
 		_press("special", TAP)

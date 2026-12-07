@@ -1156,6 +1156,13 @@ func scripted_damage(amount: int, source: Fighter, lethal: bool) -> bool:
 	return true
 
 
+## 演出中挨的一下,但算進連段:連段數加一,傷害照連段衰減與減傷計算。
+func scripted_combo_damage(amount: int, source: Fighter, lethal: bool) -> bool:
+	if state != State.SCRIPTED:
+		return false
+	return scripted_damage(_register_hit(amount), source, lethal)
+
+
 ## 演出中挨打的特效(不含傷害):from_side 是攻擊從哪一邊來(-1 左、1 右),heavy 是重擊。
 func scripted_impact(from_side: int, heavy: bool) -> void:
 	var feet := global_position + Vector2(from_side * 10.0, 0.0)
@@ -1190,6 +1197,20 @@ func end_scripted_launched(launch: Vector2) -> void:
 	velocity = launch
 	_set_state(State.LAUNCHED, true)
 	_launch_protected = true
+
+
+## 演出結束:被砸在地上動彈不得 duration 秒(圖往下沉 sink 個像素),期間照樣會被打。連段不中斷。
+func end_scripted_pinned(duration: float, sink: float = 0.0) -> void:
+	if state != State.SCRIPTED:
+		return
+	_stop_tumble()
+	velocity = Vector2.ZERO
+	global_position.y = ground_y
+	_grounded = true
+	_stun_damage_scale = 1.0
+	_stun_time = duration
+	_set_state(State.STUNNED, true)
+	_sink = sink
 
 
 ## 演出結束:恢復行動(人在半空就讓他自己落下來)。
