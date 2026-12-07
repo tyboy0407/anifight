@@ -1,0 +1,1085 @@
+class_name JinwooFighter
+extends Fighter
+## 以成振宇(我獨自升級)為藍本的角色。
+##
+## 特殊機制「武器系統」
+##   手上的武器決定普通攻擊與招式二。切換鍵(swap)輪流換成 雙匕首 → 長槍 → 雙槍,每次切換後冷卻 5 秒。
+##   雙匕首:抬手向前揮擊、踢一腳、繞到對手身後 X 斬(踢中了才繞,最後一下擊飛)。
+##   長槍:  向前連刺三下,接一記半月形的橫掃(上下也掃得到,擊飛)。
+##   雙槍:  向前開兩槍、後跳迴旋轉身再開一槍、跳起來滯空往斜下方連開三槍(最後一槍擊倒)。
+##          槍擊只打自己站的那條縱深,打得很遠但每一槍傷害低。
+## 招式一(skill,1 格)「隱身」
+##   3 秒內對手看不到他(走動時地上有淡淡的腳步灰塵),但還是打得到;被打中就現形。
+##   隱身中按普通攻擊:瞬身到對手背後出手,同時解除隱身。
+## 招式二(skill2,1 格):跟著武器變化
+##   雙匕首「迴旋斬」:向前滑步旋轉,斬擊周圍一圈並擊飛。
+##   長槍「架式」:  1 秒內不能移動;期間被任何攻擊打中,那一下無效,瞬身到對手背後用長槍把人挑起、砸向地面。
+##   雙槍「賦魔」:  5 秒內槍擊命中會讓對手「燒傷」。
+## 大招(super,3 格)「升級系統」
+##   全場暫停,從還沒拿過的卡牌裡隨機出兩張選一張(10 秒內,時間到就拿游標停著的那張)。
+##   一共 12 張,效果維持到整場比賽結束(換回合不會消失),拿過的不會再出現;12 張都拿完就放不出來了。
+##
+## 隱身「看不看得到」只影響畫面:連線對戰時自己這邊看到半透明的他,對手那邊完全看不到;
+## 單機時電腦操作的成振宇對玩家是看不到的,玩家自己操作的是半透明。判定、位置兩邊完全一樣。
+
+enum Weapon { DAGGER, SPEAR, GUN }
+
+const WEAPON_NAMES: Array[String] = ["雙匕首", "長槍", "雙槍"]
+const WEAPON_COLORS: Array[Color] = [Color(0.72, 0.6, 1.0), Color(0.6, 0.82, 1.0), Color(1.0, 0.86, 0.5)]
+const WEAPON_SPRITES: Array[String] = ["", "res://assets/characters/jinwoo_spear", "res://assets/characters/jinwoo_gun"]
+const SYSTEM_COLOR := Color(0.4, 0.65, 1.0)     # 系統視窗的藍
+const SHADOW_COLOR := Color(0.5, 0.42, 0.95)    # 隱身、瞬身的紫
+const BURN_COLOR := Color(1.0, 0.55, 0.2)
+
+# 武器切換
+const SWAP_COOLDOWN := 5.0
+const SWAP_COOLDOWN_MASTER := 2.0   # 拿到「武器大師」之後
+const SWAP_TIME := 0.14
+# 隱身
+const STEALTH_COST := 100
+const STEALTH_TIME := 3.0
+const STEALTH_TIME_ASSASSIN := 5.0  # 拿到「暗殺者」之後
+const STEALTH_ALPHA := 0.42         # 自己看自己的透明度
+const STEP_DUST_EVERY := 0.16       # 隱身走動時每隔多久揚起一點灰塵
+const AMBUSH_OFFSET: Array[float] = [70.0, 112.0, 150.0]  # 各武器瞬身後離對手多遠
+const AMBUSH_BONUS := 1.8           # 「暗殺者」:背刺第一擊的傷害倍率
+# 招式二
+const SKILL2_COST := 100
+const SPIN_LANE := 55.0             # 迴旋斬在縱深上打得到多遠
+const CRESCENT_LANE := 85.0         # 長槍橫掃
+const STANCE_TIME := 1.0
+const STANCE_TIME_MASTER := 1.6     # 拿到「長槍精通」之後
+const STANCE_RECOVER := 0.25        # 架式沒等到攻擊,收招的破綻
+const COUNTER_OFFSET := 78.0        # 反擊時瞬身到對手背後多遠
+const COUNTER_STAB := 70            # 刺進去那一下
+const COUNTER_SLAM := 190           # 砸在地上那一下
+const COUNTER_LIFT_AT := 0.10       # 反擊的時間表(秒):開始舉起、舉到最高、開始往下砸、砸到地面、自己收招
+const COUNTER_TOP_AT := 0.42
+const COUNTER_SLAM_AT := 0.58
+const COUNTER_LAND_AT := 0.70
+const COUNTER_END := 0.95
+const COUNTER_HEIGHT := 150.0
+const ENCHANT_CAST := 0.28
+const ENCHANT_RELEASE := 0.12
+const ENCHANT_TIME := 5.0
+const ENCHANT_TIME_MASTER := 9.0    # 拿到「槍械精通」之後
+const BURN_TIME := 3.0
+const BURN_PER_SECOND := 36.0
+# 雙槍
+const GUN_RANGE := 400.0            # 槍擊打得到多遠(從身前算起)
+const GUN_AIR_RISE := 0.14          # 最後一段:往上跳多久、滯空到第幾秒
+const GUN_AIR_HOVER := 0.52
+const GUN_AIR_TOTAL := 0.80         # 整段大約多長(動畫照這個長度播;實際上是落地才收招)
+const GUN_AIR_SPEED := 620.0
+const GUN_AIR_SHOTS: Array[float] = [0.20, 0.32, 0.44]
+const GUN_AIR_REACH := 470.0        # 斜下方的槍擊打得到身前多遠(和平射差不多)
+const GUN_AIR_MISS := 250.0         # 沒打到人的時候,子彈打在身前多遠的地上
+# 升級系統
+const CHOICE_TIME := 10.0
+const CHOICE_LOCK := 0.35           # 視窗剛跳出來的這段時間不收按鍵(免得連打時誤選)
+const CHOICE_CPU := 1.3             # 電腦看多久才選
+const MASTERY_SCALE := 1.25
+const DRAIN_RATE := 0.08
+const CARDS: Array[Dictionary] = [
+	{"id": "strength", "name": "力量", "text": "所有攻擊的傷害 +12%", "color": Color(1.0, 0.45, 0.4)},
+	{"id": "vitality", "name": "體力", "text": "生命上限 +300\n並立刻回復 300", "color": Color(0.5, 0.95, 0.55)},
+	{"id": "agility", "name": "敏捷", "text": "移動速度 +18%", "color": Color(0.55, 0.9, 1.0)},
+	{"id": "perception", "name": "感知", "text": "受到的傷害 -12%", "color": Color(0.8, 0.8, 0.9)},
+	{"id": "intelligence", "name": "智力", "text": "氣量累積速度 +30%", "color": Color(0.5, 0.65, 1.0)},
+	{"id": "mana", "name": "魔力容量", "text": "氣量上限 +1 格\n並立刻獲得 1 格", "color": Color(0.45, 0.55, 1.0)},
+	{"id": "assassin", "name": "暗殺者", "text": "隱身延長到 5 秒\n隱身背刺的第一擊傷害 +80%", "color": Color(0.7, 0.5, 1.0)},
+	{"id": "arsenal", "name": "武器大師", "text": "切換武器的冷卻\n5 秒 → 2 秒", "color": Color(0.95, 0.85, 0.55)},
+	{"id": "dagger", "name": "短劍精通", "text": "雙匕首的攻擊傷害 +25%", "color": Color(0.72, 0.6, 1.0)},
+	{"id": "spear", "name": "長槍精通", "text": "長槍的攻擊傷害 +25%\n架式延長到 1.6 秒", "color": Color(0.6, 0.82, 1.0)},
+	{"id": "gun", "name": "槍械精通", "text": "雙槍的攻擊傷害 +25%\n賦魔延長到 9 秒", "color": Color(1.0, 0.8, 0.45)},
+	{"id": "drain", "name": "吸血", "text": "造成傷害的 8%\n回復成自己的生命", "color": Color(0.95, 0.35, 0.5)},
+]
+# 電腦:每隔一段時間重新決定想拿哪把武器
+const AI_WEAPON_TIME_MIN := 7.0
+const AI_WEAPON_TIME_MAX := 12.0
+
+var weapon := Weapon.DAGGER
+
+var _chains: Array = [[], [], []]          # 各武器的地面連段
+var _air_moves: Array[AttackData] = []     # 各武器的空中攻擊
+var _weapon_frames: Array = [null, null, null]
+var _kick_move: AttackData                 # 雙匕首第二下(踢中了,第三下才繞到背後)
+var _cross_move: AttackData                # 雙匕首第三下:X 斬
+var _crescent_move: AttackData             # 長槍第四下:半月橫掃
+var _spin_move: AttackData                 # 迴旋斬
+var _shot_moves: Array[AttackData] = []    # 走攻擊框的槍擊(地面三槍、空中一槍)
+var _gun_air_move: AttackData              # 雙槍第四下:整段的時間(判定是自己算的)
+var _air_shot: AttackData                  # 斜下方的槍擊
+var _air_shot_last: AttackData             # 最後一槍:擊倒
+var _scaled_moves: Dictionary = {}         # 套用卡牌加成後的招式複本
+
+var _swap_cooldown := 0.0
+var _stealth_time := 0.0
+var _step_dust := 0.0
+var _was_hidden := false
+var _kick_landed := false
+var _ambush_bonus := false                 # 這一下是隱身背刺的第一擊
+var _air_shots_fired := 0
+var _stance_time := 0.0
+var _counter_time := -1.0                  # 反擊演到第幾秒;-1 是沒有在演
+var _counter_from := Vector2.ZERO          # 反擊開始時對手的位置
+var _counter_hold := Vector2.ZERO          # 舉到最高時對手的位置
+var _enchant_time := 0.0
+# 升級系統
+var _deck: Array[String] = []              # 還沒拿過的卡牌
+var _cards: Array[String] = []             # 已經拿到的卡牌
+var _offer: Array[String] = []             # 這一次出的兩張
+var _choice_time := 0.0
+var _choice_at := 0                        # 游標停在第幾張
+var _choice_ui: CanvasLayer
+var _choice_panels: Array[PanelContainer] = []
+var _choice_count: Label
+var _vital_bonus := 0                      # 「體力」加了多少生命上限(新的一場要還回去)
+var _mana_bonus := 0                       # 「魔力容量」加了多少氣量上限
+var _story_damage := 1.0                   # 故事 / 牌位設定的倍率(卡牌的加成乘在它上面)
+var _story_energy := 1.0
+var _foe_health := 0                       # 上一格對手的血量(吸血用)
+var _drain_bank := 0.0
+var _ai_weapon := Weapon.DAGGER
+var _ai_weapon_time := 0.0
+
+var _status_label: Label
+
+
+func _ready() -> void:
+	super()
+	if _has_sprite:
+		_weapon_frames[Weapon.DAGGER] = _sprite.sprite_frames
+		for index in [Weapon.SPEAR, Weapon.GUN]:
+			# 當替身時外觀是主人的,換武器不換圖
+			var loaded := SpriteSheetLoader.load_character(WEAPON_SPRITES[index] if puppet_of == null else "")
+			_weapon_frames[index] = loaded.frames if not loaded.is_empty() else _sprite.sprite_frames
+	_status_label = Label.new()
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 14)
+	_status_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_status_label.add_theme_constant_override("outline_size", 5)
+	_status_label.size = Vector2(360, 20)
+	_status_label.position = Vector2(-180, -BODY_SIZE.y - 66)
+	add_child(_status_label)
+	_refill_deck()
+
+
+func _build_moves() -> void:
+	super()
+	var dagger := WEAPON_COLORS[Weapon.DAGGER]
+	var spear := WEAPON_COLORS[Weapon.SPEAR]
+	var gun := WEAPON_COLORS[Weapon.GUN]
+	# 雙匕首:又快又短。揮擊、踢、(踢中了就繞到背後)X 斬擊飛
+	_kick_move = _tint(AttackData.make(40, 0.06, 0.10, 0.18, Vector2(66, -52), Vector2(92, 44), Vector2(150, 0), 0.36, false, 130.0), dagger)
+	_cross_move = _tint(AttackData.make(74, 0.10, 0.12, 0.28, Vector2(64, -62), Vector2(118, 84), Vector2(220, -560), 0.0, true, 60.0), dagger)
+	_chains[Weapon.DAGGER] = [
+		_tint(AttackData.make(34, 0.05, 0.10, 0.16, Vector2(62, -66), Vector2(88, 46), Vector2(130, 0), 0.32, false, 120.0), dagger),
+		_kick_move,
+		_cross_move,
+	]
+	# 長槍:打得遠、比較慢。連刺三下,接半月橫掃
+	_crescent_move = _tint(AttackData.make(82, 0.12, 0.14, 0.32, Vector2(80, -58), Vector2(190, 80), Vector2(330, -600), 0.0, true, 80.0), spear)
+	_chains[Weapon.SPEAR] = [
+		_tint(AttackData.make(36, 0.07, 0.10, 0.18, Vector2(96, -62), Vector2(150, 34), Vector2(150, 0), 0.32, false, 110.0), spear),
+		_tint(AttackData.make(38, 0.06, 0.10, 0.18, Vector2(98, -70), Vector2(150, 34), Vector2(150, 0), 0.32, false, 110.0), spear),
+		_tint(AttackData.make(40, 0.06, 0.10, 0.20, Vector2(100, -54), Vector2(154, 34), Vector2(170, 0), 0.34, false, 110.0), spear),
+		_crescent_move,
+	]
+	# 雙槍:攻擊框是一條很長的線(槍擊一開火就到)。兩槍、後跳轉身一槍、跳起來斜下三槍
+	var line_offset := Vector2(40.0 + GUN_RANGE / 2.0, -66.0)
+	var line_size := Vector2(GUN_RANGE, 30.0)
+	_shot_moves = [
+		_tint(AttackData.make(18, 0.06, 0.06, 0.16, line_offset, line_size, Vector2(60, 0), 0.30, false, 0.0), gun),
+		_tint(AttackData.make(18, 0.06, 0.06, 0.16, line_offset, line_size, Vector2(60, 0), 0.30, false, 0.0), gun),
+		_tint(AttackData.make(26, 0.16, 0.06, 0.18, line_offset, line_size, Vector2(90, 0), 0.36, false, -600.0), gun),
+		# 空中的槍擊:稍微往下打,站著的人也打得到
+		_tint(AttackData.make(22, 0.06, 0.08, 0.14, Vector2(40.0 + 170.0, -10.0), Vector2(340.0, 96.0), Vector2(120, 0), 0.30, false, 0.0), gun),
+	]
+	_gun_air_move = _tint(AttackData.make(0, GUN_AIR_TOTAL, 0.0, 0.0, Vector2(60, -60), Vector2(10, 10), Vector2.ZERO, 0.0, false, 0.0), gun)
+	_air_shot = _tint(AttackData.make(20, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(40, 0), 0.34, false, 0.0), gun)
+	_air_shot_last = _tint(AttackData.make(40, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(200, -420), 0.0, true, 0.0), gun)
+	_chains[Weapon.GUN] = [_shot_moves[0], _shot_moves[1], _shot_moves[2], _gun_air_move]
+	_air_moves = [
+		_tint(AttackData.make(46, 0.04, 0.20, 0.10, Vector2(50, -40), Vector2(90, 62), Vector2(220, 0), 0.30, false, 0.0), dagger),
+		_tint(AttackData.make(52, 0.07, 0.20, 0.12, Vector2(70, -30), Vector2(130, 60), Vector2(240, 0), 0.32, false, 0.0), spear),
+		_shot_moves[3],
+	]
+	# 迴旋斬:邊滑步邊轉,前後都掃得到
+	_spin_move = _tint(AttackData.make(120, 0.08, 0.22, 0.28, Vector2(10, -58), Vector2(230, 96), Vector2(380, -560), 0.0, true, 900.0), dagger)
+	_spin_move.builds_energy = false
+	_equip(weapon)
+
+
+func _tint(move: AttackData, color: Color) -> AttackData:
+	move.color = Color(color, 0.75)
+	return move
+
+
+func _slash_effect() -> String:
+	return "slash"
+
+
+# ---------- 回合與整場 ----------
+
+func apply_story(setup: Dictionary) -> void:
+	super(setup)
+	_story_damage = damage_scale
+	_story_energy = energy_gain_scale
+
+
+## 新的一場:卡牌全部還回去。
+func new_match() -> void:
+	super()
+	max_health -= _vital_bonus
+	max_energy -= _mana_bonus
+	_vital_bonus = 0
+	_mana_bonus = 0
+	_cards.clear()
+	_scaled_moves.clear()
+	_refill_deck()
+	_apply_card_scales()
+
+
+func _refill_deck() -> void:
+	_deck.clear()
+	for card in CARDS:
+		_deck.append(card.id)
+
+
+func reset(spawn_position: Vector2, spawn_facing: int) -> void:
+	_end_choice()
+	_drop_counter()
+	_swap_cooldown = 0.0
+	_stealth_time = 0.0
+	_stance_time = 0.0
+	_enchant_time = 0.0
+	_kick_landed = false
+	_ambush_bonus = false
+	_drain_bank = 0.0
+	_ai_weapon_time = 0.0
+	_equip(Weapon.DAGGER)
+	super(spawn_position, spawn_facing)
+	_foe_health = opponent.health if opponent != null else 0
+
+
+func _physics_process(delta: float) -> void:
+	super(delta)
+	if _hitstop > 0.0:
+		return
+	_swap_cooldown = maxf(_swap_cooldown - delta, 0.0)
+	_enchant_time = maxf(_enchant_time - delta, 0.0)
+	_tick_stealth(delta)
+	_tick_stance(delta)
+	_tick_counter(delta)
+	_tick_drain()
+	_tick_ai_weapon(delta)
+	_update_status()
+
+
+# ---------- 武器 ----------
+
+## 換上指定武器的連段、空中攻擊與外觀(不含換武器的動作)。
+func _equip(new_weapon: Weapon) -> void:
+	weapon = new_weapon
+	if _air_moves.is_empty():
+		return  # 招式還沒建立
+	_ground_moves.assign(_chains[weapon])
+	_air_move = _air_moves[weapon]
+	if _has_sprite and _weapon_frames[weapon] != null and _sprite.sprite_frames != _weapon_frames[weapon]:
+		_sprite.sprite_frames = _weapon_frames[weapon]
+		_current_anim = ""
+		_anim_restart = true
+
+
+func _swap_weapon() -> void:
+	var next: Weapon = ((int(weapon) + 1) % Weapon.size()) as Weapon
+	_equip(next)
+	_swap_cooldown = SWAP_COOLDOWN_MASTER if has_card("arsenal") else SWAP_COOLDOWN
+	_callout(WEAPON_NAMES[next], WEAPON_COLORS[next], "weapon_swap")
+	# 手上一閃:新武器從道具欄拿出來(隱身中、對手看不到的時候不閃,免得洩漏位置)
+	if not (stealthed() and _hidden_from_viewer()):
+		_spawn_effect("flash", global_position + Vector2(facing * 34.0, -62.0), _bright(WEAPON_COLORS[next]), 1.0, false, 0.0, true)
+	_start_cast(SWAP_TIME, SWAP_TIME + 1.0, func() -> void: pass, "guard")
+
+
+func swap_info() -> Dictionary:
+	return {"text": "切換\n%s" % WEAPON_NAMES[weapon]}
+
+
+func skill_cooldown(key: String) -> float:
+	return _swap_cooldown if key == "swap" else 0.0
+
+
+## 當替身:招式二是哪一招看手上的武器,替身一律拿雙匕首(迴旋斬)。
+func prepare_copy(_skill: int) -> void:
+	_equip(Weapon.DAGGER)
+
+
+func _try_character_actions() -> bool:
+	if _pressed("swap"):
+		if _swap_cooldown <= 0.0 and on_ground() and puppet_of == null:
+			_swap_weapon()
+			return true
+		return false
+	if _skill2_pressed():
+		if not on_ground() or energy < SKILL2_COST:
+			return false
+		_spend_energy(SKILL2_COST)
+		_end_stealth()
+		match weapon:
+			Weapon.DAGGER:
+				_start_attack(_spin_move, SPECIAL_STEP)
+			Weapon.SPEAR:
+				_start_stance()
+			Weapon.GUN:
+				_start_cast(ENCHANT_CAST, ENCHANT_RELEASE, _enter_enchant)
+		return true
+	if _skill1_pressed():
+		if stealthed() or not _spend_energy(STEALTH_COST):
+			return false
+		if puppet_of != null and opponent != null:
+			# 當替身:沒有時間慢慢隱身,直接瞬身到背後斬一刀
+			_slip_behind(AMBUSH_OFFSET[Weapon.DAGGER])
+			_start_attack(_cross_move, SPECIAL_STEP)
+		else:
+			_enter_stealth()
+		return true
+	return false
+
+
+# ---------- 普通攻擊 ----------
+
+func _start_attack(move: AttackData, combo_step: int) -> void:
+	var opening := combo_step == 0 or combo_step == -1
+	if stealthed() and opening and opponent != null and puppet_of == null:
+		# 隱身中出手:瞬身到對手背後(人在空中也一樣,落到地上打),解除隱身
+		_ambush()
+		move = _ground_moves[0]
+		combo_step = 0
+	else:
+		_ambush_bonus = false  # 背刺的加成只給第一擊
+		if move == _cross_move and combo_step == 2 and _kick_landed and opponent != null:
+			# 雙匕首第三下:踢中了就順勢繞到對手身後
+			_slip_behind(AMBUSH_OFFSET[Weapon.DAGGER])
+	_kick_landed = false
+	super(move, combo_step)
+	if move == _spin_move:
+		_attack_anim = "spin"
+	elif move == _gun_air_move:
+		_air_shots_fired = 0
+		velocity.x = 0.0
+
+
+func _end_attack() -> void:
+	_ambush_bonus = false
+	super()
+
+
+func _on_attack_hit(target: Fighter, move: AttackData) -> void:
+	_ambush_bonus = false
+	if target != opponent:
+		return
+	if move == _kick_move:
+		_kick_landed = true
+	if weapon == Weapon.GUN and move in _shot_moves:
+		_burn(target)
+
+
+func _tick_attack(delta: float) -> void:
+	if _move == _gun_air_move:
+		_tick_gun_air()  # 整段自己管:跳起、滯空、開槍、落地才收招
+	else:
+		super(delta)
+
+
+## 這一下在縱深上打得到多遠:迴旋斬與長槍的橫掃比一般的招式寬。
+func _lane_reach_of(move: AttackData) -> float:
+	if move == _spin_move:
+		return SPIN_LANE
+	if move == _crescent_move:
+		return CRESCENT_LANE
+	return LANE_REACH
+
+
+func _check_hits() -> void:
+	var reach := _lane_reach_of(_move)
+	if is_equal_approx(reach, LANE_REACH):
+		super()
+		return
+	if opponent != null:
+		_hit_shape.position.y = _hit_base_y + clampf(opponent.ground_y - ground_y, -reach, reach)
+	for area in _hitbox.get_overlapping_areas():
+		var target := area.get_parent() as Fighter
+		if target == null or target == self or target == puppet_of or _hit_targets.has(target):
+			continue
+		if not lane_hits(target, reach):
+			continue
+		_hit_targets.append(target)
+		target.take_hit(_effective_move(_move), self)
+		_on_attack_hit(target, _move)
+
+
+func _show_slash() -> void:
+	if _move in _shot_moves:
+		_gun_fire(_move != _shot_moves[3])
+		return
+	super()
+	if _move == _cross_move:
+		# X 斬:再補一道反方向的刀光
+		_spawn_effect("slash", global_position + Vector2(0.0, -BODY_SIZE.y * 0.9), Color(_move.color, 1.0).lightened(0.45), 1.0, facing < 0, facing * PI / 2.0, true)
+	elif _move == _crescent_move:
+		_spawn_effect("ring", global_position + Vector2(facing * 70.0, -40.0), Color(WEAPON_COLORS[Weapon.SPEAR], 0.8), 1.6)
+
+
+## 卡牌的傷害加成:手上武器的精通、隱身背刺的第一擊。
+func _effective_move(move: AttackData) -> AttackData:
+	var scale_factor := 1.0
+	if has_card(["dagger", "spear", "gun"][weapon]):
+		scale_factor *= MASTERY_SCALE
+	if _ambush_bonus and has_card("assassin"):
+		scale_factor *= AMBUSH_BONUS
+	if is_equal_approx(scale_factor, 1.0):
+		return move
+	var key := "%d:%.2f" % [move.get_instance_id(), scale_factor]
+	if not _scaled_moves.has(key):
+		var copy: AttackData = move.duplicate()
+		copy.damage = int(round(move.damage * scale_factor))
+		_scaled_moves[key] = copy
+	return _scaled_moves[key]
+
+
+# ---------- 雙槍 ----------
+
+## 走攻擊框的槍擊:槍口的火光、一條彈道、槍聲。level 為 true 是平射。
+func _gun_fire(level: bool) -> void:
+	var muzzle := global_position + Vector2(facing * 46.0, -68.0 if level else -44.0)
+	var reach := GUN_RANGE + 40.0 if level else 380.0
+	var end := muzzle + Vector2(facing * reach, 0.0 if level else 40.0)
+	if opponent != null and lane_hits(opponent) and not opponent.is_invulnerable():
+		var ahead := (opponent.global_position.x - global_position.x) * facing
+		if ahead > 0.0 and ahead <= reach + BODY_SIZE.x:
+			end.x = opponent.global_position.x
+	_tracer(muzzle, end)
+
+
+## 一條很快就消失的彈道。賦魔中是橘色的。
+func _tracer(from: Vector2, to: Vector2) -> void:
+	Sfx.play("gunshot")
+	var color := BURN_COLOR if enchanted() else Color(1.0, 0.96, 0.75)
+	_spawn_effect("spark", from, _bright(color), 0.8)
+	var line := Line2D.new()
+	line.points = PackedVector2Array([from, to])
+	line.width = 4.0
+	line.default_color = _bright(color, 1.3)
+	line.z_index = 2
+	get_parent().add_child(line)
+	var tween := line.create_tween()
+	tween.tween_property(line, "modulate:a", 0.0, 0.1)
+	tween.parallel().tween_property(line, "width", 1.0, 0.1)
+	tween.tween_callback(line.queue_free)
+
+
+## 雙槍第四下:先往上跳、滯空,往斜下方連開三槍。判定不走攻擊框,每一槍自己算。
+func _tick_gun_air() -> void:
+	_set_hitbox(false)
+	velocity.x = 0.0
+	if _state_time < GUN_AIR_RISE:
+		velocity.y = -GUN_AIR_SPEED
+	elif _state_time < GUN_AIR_HOVER:
+		velocity.y = 0.0
+	while _air_shots_fired < GUN_AIR_SHOTS.size() and _state_time >= GUN_AIR_SHOTS[_air_shots_fired]:
+		_air_shots_fired += 1
+		_fire_air_shot(_air_shots_fired == GUN_AIR_SHOTS.size())
+		if state != State.ATTACK:
+			return
+	if _state_time >= GUN_AIR_HOVER and on_ground():
+		Sfx.play("land")
+		_spawn_dust(global_position, 3, 0.5)
+		_end_attack()
+
+
+func _fire_air_shot(last: bool) -> void:
+	var muzzle := global_position + Vector2(facing * 30.0, -56.0)
+	var end := Vector2(global_position.x + facing * GUN_AIR_MISS, ground_y)
+	var hits := false
+	if opponent != null and not opponent.is_invulnerable() and lane_hits(opponent):
+		var ahead := (opponent.global_position.x - global_position.x) * facing
+		hits = ahead >= -20.0 and ahead <= GUN_AIR_REACH + 40.0 and opponent.height() <= height() + 60.0
+	if hits:
+		end = opponent.global_position + Vector2(0.0, -BODY_SIZE.y * 0.5)
+	_tracer(muzzle, end)
+	if not hits:
+		_spawn_dust(Vector2(end.x, ground_y), 2, 0.4)
+		return
+	if not _hit_targets.has(opponent):
+		_hit_targets.append(opponent)
+	if _land(_effective_move(_air_shot_last if last else _air_shot)):
+		_burn(opponent)
+
+
+func enchanted() -> bool:
+	return _enchant_time > 0.0
+
+
+func _enter_enchant() -> void:
+	_enchant_time = ENCHANT_TIME_MASTER if has_card("gun") else ENCHANT_TIME
+	_callout("賦魔", BURN_COLOR, "fireball")
+	_power_burst(BURN_COLOR)
+
+
+func _burn(target: Fighter) -> void:
+	if enchanted():
+		target.scorch(BURN_TIME, BURN_PER_SECOND)
+
+
+# ---------- 隱身 ----------
+
+func stealthed() -> bool:
+	return _stealth_time > 0.0
+
+
+func _enter_stealth() -> void:
+	_stealth_time = STEALTH_TIME_ASSASSIN if has_card("assassin") else STEALTH_TIME
+	_step_dust = 0.0
+	Sfx.play("stealth")
+	if not _vanish_effect(SHADOW_COLOR):
+		_spawn_effect("ring", global_position + Vector2(0, -BODY_SIZE.y / 2.0), SHADOW_COLOR, 1.2)
+
+
+func _end_stealth() -> void:
+	_stealth_time = 0.0
+
+
+func _tick_stealth(delta: float) -> void:
+	if not stealthed():
+		return
+	_stealth_time = maxf(_stealth_time - delta, 0.0)
+	if state in [State.KO, State.SCRIPTED]:
+		_stealth_time = 0.0
+	if not stealthed():
+		if _hidden_from_viewer():
+			_appear_effect(SHADOW_COLOR)
+		return
+	# 走動時地上淡淡的腳步:對手唯一的線索
+	_step_dust -= delta
+	if _step_dust <= 0.0 and on_ground() and state == State.MOVE:
+		_step_dust = STEP_DUST_EVERY
+		_spawn_dust(global_position, 1, 0.3)
+
+
+## 看畫面的人看不看得到隱身中的他。連線:只有自己這邊看得到;單機:電腦操作的那一位對玩家是看不到的。
+func _hidden_from_viewer() -> bool:
+	if puppet_of != null:
+		return false
+	if GameState.net_active():
+		return player_id - 1 != GameState.local_player()
+	return player_id == 2 and cpu_driven
+
+
+## 對手看不到自己的時候,頭上不跳招式名稱(只留聲音),免得洩漏位置。
+func _callout(text: String, color: Color, sound: String = "") -> void:
+	if stealthed() and _hidden_from_viewer():
+		if not sound.is_empty():
+			Sfx.play(sound)
+		return
+	super(text, color, sound)
+
+
+## 隱身中出手:瞬身到對手背後。
+func _ambush() -> void:
+	_end_stealth()
+	_ambush_bonus = true
+	_slip_behind(AMBUSH_OFFSET[weapon])
+	global_position.y = ground_y
+
+
+func _slip_behind(offset: float) -> void:
+	_vanish_effect(SHADOW_COLOR)
+	_move_behind_opponent(offset)
+	_appear_effect(SHADOW_COLOR)
+	Sfx.play("teleport")
+
+
+## 反擊演出中不會被打斷。
+func is_invulnerable() -> bool:
+	return _counter_time >= 0.0 or super()
+
+
+func take_hit(move: AttackData, attacker: Fighter) -> void:
+	if puppet_of == null and stance_ready() and attacker != null:
+		_begin_counter()
+		return
+	var before := health
+	super(move, attacker)
+	if health < before:
+		_end_stealth()  # 被打中就現形
+
+
+# ---------- 長槍:架式與反擊 ----------
+
+## 架式擺好了、還在等對手出手。
+func stance_ready() -> bool:
+	return _stance_time > 0.0 and state == State.CAST
+
+
+func _start_stance() -> void:
+	_stance_time = STANCE_TIME_MASTER if has_card("spear") else STANCE_TIME
+	velocity.x = 0.0
+	_callout("架式", WEAPON_COLORS[Weapon.SPEAR], "guard")
+	_start_cast(_stance_time + STANCE_RECOVER, _stance_time + STANCE_RECOVER + 1.0, func() -> void: pass, "stance")
+
+
+func _tick_stance(delta: float) -> void:
+	if _stance_time <= 0.0:
+		return
+	_stance_time = maxf(_stance_time - delta, 0.0)
+	if state != State.CAST:
+		_stance_time = 0.0
+
+
+## 架式中被打到:那一下無效,瞬身到對手背後。對手抓得到(不是無敵、不在演出中)就把他挑起來砸在地上。
+func _begin_counter() -> void:
+	_stance_time = 0.0
+	Sfx.play("parry")
+	_spawn_effect("parry", global_position, _bright(WEAPON_COLORS[Weapon.SPEAR]), 1.0, facing < 0)
+	if opponent == null:
+		return
+	_slip_behind(COUNTER_OFFSET)
+	if opponent.is_invulnerable():
+		_start_cast(0.2, 1.0, func() -> void: pass, "attack1")  # 抓不到人:只有閃開
+		return
+	_callout("反擊", WEAPON_COLORS[Weapon.SPEAR])
+	opponent.begin_scripted()
+	opponent.adopt_ground(ground_y)
+	opponent.scripted_pose("hit", -1, facing)
+	opponent.scripted_impact(-facing, false)
+	opponent.scripted_damage(int(round(COUNTER_STAB * _counter_scale())), self, false)
+	_counter_time = 0.0
+	_counter_from = opponent.global_position
+	_counter_hold = Vector2(global_position.x + facing * 26.0, ground_y - COUNTER_HEIGHT)
+	_start_cast(COUNTER_SLAM_AT + 0.2, INF, func() -> void: pass, "lift")
+
+
+## 反擊的傷害倍率:演出中的傷害不走一般的受擊流程,加成要自己乘(卡牌、故事的強度、長槍精通)。
+func _counter_scale() -> float:
+	return damage_scale * (MASTERY_SCALE if has_card("spear") else 1.0)
+
+
+func _tick_counter(delta: float) -> void:
+	if _counter_time < 0.0:
+		return
+	if opponent == null or not opponent.is_scripted() or state != State.CAST:
+		_drop_counter()  # 自己被打斷了、或對手已經不在手上
+		return
+	_counter_time += delta
+	var grip := Vector2(global_position.x + facing * 100.0, ground_y)
+	if _counter_time < COUNTER_LIFT_AT:
+		opponent.global_position = _counter_from
+	elif _counter_time < COUNTER_TOP_AT:
+		var lift := (_counter_time - COUNTER_LIFT_AT) / (COUNTER_TOP_AT - COUNTER_LIFT_AT)
+		opponent.global_position = _counter_from.lerp(_counter_hold, ease(lift, 0.5))
+		opponent.scripted_pose("launched")
+	elif _counter_time < COUNTER_SLAM_AT:
+		opponent.global_position = _counter_hold
+	elif _counter_time < COUNTER_LAND_AT:
+		if _cast_anim != "slam":
+			_start_cast(COUNTER_END - COUNTER_SLAM_AT, INF, func() -> void: pass, "slam")
+			Sfx.play("swing")
+		var fall := (_counter_time - COUNTER_SLAM_AT) / (COUNTER_LAND_AT - COUNTER_SLAM_AT)
+		opponent.global_position = _counter_hold.lerp(grip, fall * fall)
+	else:
+		_counter_time = -1.0
+		opponent.global_position = grip
+		opponent.scripted_pose("down")
+		opponent.scripted_impact(-facing, true)
+		_spawn_dust(grip, 10, 1.3)
+		_spawn_effect("ring", grip + Vector2(0, -10.0), WEAPON_COLORS[Weapon.SPEAR], 1.5)
+		if not opponent.scripted_damage(int(round(COUNTER_SLAM * _counter_scale())), self, true):
+			opponent.end_scripted_launched(Vector2(facing * 140.0, -300.0))
+
+
+## 反擊演到一半中斷:把對手放下來。
+func _drop_counter() -> void:
+	if _counter_time < 0.0:
+		return
+	_counter_time = -1.0
+	if opponent != null and opponent.is_scripted():
+		opponent.end_scripted()
+
+
+# ---------- 升級系統 ----------
+
+func has_card(id: String) -> bool:
+	return _cards.has(id)
+
+
+## 3 格氣;12 張都拿完就放不出來。
+func super_cost() -> int:
+	return SUPER_COST if not _deck.is_empty() and puppet_of == null else max_energy + 1
+
+
+func _start_super() -> void:
+	_set_hitbox(false)
+	velocity.x = 0.0
+	# 從還沒拿過的卡牌裡抽兩張(連線時雙方用同一顆亂數,抽到的一樣)
+	var pool := _deck.duplicate()
+	_offer.clear()
+	for i in mini(2, pool.size()):
+		var pick := GameState.rng.randi_range(0, pool.size() - 1)
+		_offer.append(pool[pick])
+		pool.remove_at(pick)
+	_choice_time = 0.0
+	_choice_at = 0
+	world_freeze = true
+	Sfx.play("level_up")
+	_build_choice_ui()
+	_start_cast(0.3, 1.0, func() -> void: pass)
+
+
+func freeze_tick(delta: float) -> void:
+	_choice_time += delta
+	var picked := -1
+	if _choice_time >= CHOICE_TIME:
+		picked = _choice_at
+	elif cpu_driven:
+		if _choice_time >= CHOICE_CPU:
+			picked = randi() % _offer.size()
+	elif _choice_time >= CHOICE_LOCK:
+		if _just_down("left") and _choice_at != 0:
+			_choice_at = 0
+			Sfx.play("ui_move")
+		elif _just_down("right") and _offer.size() > 1 and _choice_at != 1:
+			_choice_at = 1
+			Sfx.play("ui_move")
+		if _just_down("skill"):
+			picked = 0
+		elif _just_down("skill2") and _offer.size() > 1:
+			picked = 1
+		elif _just_down("attack") or _just_down("jump"):
+			picked = _choice_at
+	if picked < 0:
+		_update_choice_ui()
+		return
+	_take_card(_offer[clampi(picked, 0, _offer.size() - 1)])
+
+
+func _take_card(id: String) -> void:
+	_deck.erase(id)
+	_cards.append(id)
+	var card := card_info(id)
+	match id:
+		"vitality":
+			_vital_bonus += 300
+			max_health += 300
+			_set_health(health + 300)
+		"mana":
+			_mana_bonus += 100
+			max_energy += 100
+			_set_energy(energy + 100)
+	_apply_card_scales()
+	_end_choice()
+	_callout(str(card.name), card.color, "powerup")
+	_power_burst(card.color)
+
+
+## 卡牌裡「直接改倍率」的那幾張:傷害、氣量累積。乘在故事 / 牌位給的倍率上。
+func _apply_card_scales() -> void:
+	damage_scale = _story_damage * (1.12 if has_card("strength") else 1.0)
+	energy_gain_scale = _story_energy * (1.3 if has_card("intelligence") else 1.0)
+
+
+func _end_choice() -> void:
+	world_freeze = false
+	_offer.clear()
+	if is_instance_valid(_choice_ui):
+		_choice_ui.queue_free()
+	_choice_ui = null
+	_choice_panels.clear()
+
+
+static func card_info(id: String) -> Dictionary:
+	for card in CARDS:
+		if card.id == id:
+			return card
+	return {}
+
+
+func move_speed() -> float:
+	return MOVE_SPEED * (1.18 if has_card("agility") else 1.0)
+
+
+func _damage_taken_scale() -> float:
+	return 0.88 if has_card("perception") else 1.0
+
+
+## 吸血:對手這一格少了多少血,就回復其中一部分。
+func _tick_drain() -> void:
+	if opponent == null:
+		return
+	var lost := _foe_health - opponent.health
+	_foe_health = opponent.health
+	if lost <= 0 or not has_card("drain") or state == State.KO or not input_enabled:
+		return
+	_drain_bank += lost * DRAIN_RATE
+	var whole := int(_drain_bank)
+	if whole > 0:
+		_drain_bank -= whole
+		_set_health(health + whole)
+
+
+## 選卡牌的畫面:蓋住整個對戰畫面。輪到自己選的人可以點卡牌或用按鍵;另一邊只看得到對方正在選。
+func _build_choice_ui() -> void:
+	_choice_ui = CanvasLayer.new()
+	_choice_ui.layer = 30
+	add_child(_choice_ui)
+	var mine := not _hidden_from_viewer() and not cpu_driven
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choice_ui.add_child(root)
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.color = Color(0.02, 0.05, 0.14, 0.78)
+	root.add_child(dim)
+	var column := VBoxContainer.new()
+	column.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	column.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	column.grow_vertical = Control.GROW_DIRECTION_BOTH
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 14)
+	root.add_child(column)
+	column.add_child(_choice_label("升級系統", 44, SYSTEM_COLOR.lightened(0.45)))
+	var who := "%dP 成振宇" % player_id
+	column.add_child(_choice_label("選一張卡牌,效果維持到整場比賽結束" if mine else "%s 正在選擇卡牌…" % who, 20, Color(0.82, 0.88, 1.0)))
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 44)
+	column.add_child(row)
+	_choice_panels.clear()
+	for index in _offer.size():
+		row.add_child(_build_card(index, card_info(_offer[index]), mine))
+	_choice_count = _choice_label("", 26, Color(1.0, 0.9, 0.6))
+	column.add_child(_choice_count)
+	if mine:
+		var hint := "點卡牌選擇" if GameState.touch_enabled else "← → 移動,攻擊鍵確定(或直接按招式一 / 招式二)"
+		column.add_child(_choice_label(hint, 16, Color(0.7, 0.76, 0.9)))
+	_update_choice_ui()
+
+
+func _choice_label(text: String, font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 6)
+	return label
+
+
+func _build_card(index: int, card: Dictionary, mine: bool) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(290, 300)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.07, 0.11, 0.24, 0.96)
+	style.set_corner_radius_all(12)
+	style.set_border_width_all(3)
+	style.set_content_margin_all(18)
+	panel.add_theme_stylebox_override("panel", style)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 16)
+	panel.add_child(box)
+	var color: Color = card.color
+	box.add_child(_choice_label("[ 能力提升 ]", 16, SYSTEM_COLOR.lightened(0.3)))
+	box.add_child(_choice_label(str(card.name), 40, color.lightened(0.25)))
+	var bar := ColorRect.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.color = Color(color, 0.8)
+	bar.custom_minimum_size = Vector2(0, 3)
+	box.add_child(bar)
+	var text := _choice_label(str(card.text), 22, Color(0.92, 0.95, 1.0))
+	text.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	text.custom_minimum_size = Vector2(250, 96)
+	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	box.add_child(text)
+	if mine:
+		# 整張卡牌都可以點:點下去等於按一下招式一(左邊那張)或招式二(右邊那張),連線對戰也走同一條按鍵的路
+		var button := Button.new()
+		button.flat = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		button.pressed.connect(_tap_card.bind(index))
+		panel.add_child(button)
+	_choice_panels.append(panel)
+	return panel
+
+
+func _tap_card(index: int) -> void:
+	if _choice_time < CHOICE_LOCK:
+		return
+	var action := GameState.action(0 if GameState.net_active() else player_id, "skill" if index == 0 else "skill2")
+	Input.action_press(action)
+	get_tree().create_timer(0.12).timeout.connect(func() -> void: Input.action_release(action))
+
+
+func _update_choice_ui() -> void:
+	if not is_instance_valid(_choice_ui):
+		return
+	_choice_count.text = "剩下 %d 秒" % ceili(maxf(CHOICE_TIME - _choice_time, 0.0))
+	for index in _choice_panels.size():
+		var style := _choice_panels[index].get_theme_stylebox("panel") as StyleBoxFlat
+		var color: Color = card_info(_offer[index]).color
+		var chosen := index == _choice_at and not cpu_driven
+		style.border_color = color.lightened(0.35) if chosen else Color(color, 0.35)
+		style.bg_color = Color(0.1, 0.16, 0.34, 0.97) if chosen else Color(0.07, 0.11, 0.24, 0.96)
+		_choice_panels[index].scale = Vector2.ONE
+
+
+# ---------- 電腦操作 ----------
+
+## 電腦每隔幾秒重新決定想拿哪把武器,不然會一直換來換去。
+func _tick_ai_weapon(delta: float) -> void:
+	_ai_weapon_time -= delta
+	if _ai_weapon_time <= 0.0:
+		_ai_weapon_time = randf_range(AI_WEAPON_TIME_MIN, AI_WEAPON_TIME_MAX)
+		_ai_weapon = (randi() % Weapon.size()) as Weapon
+
+
+func ai_wants_swap() -> bool:
+	return _swap_cooldown <= 0.0 and weapon != _ai_weapon and state in [State.IDLE, State.MOVE]
+
+
+func ai_hidden() -> bool:
+	return stealthed()
+
+
+func ai_counter_ready() -> bool:
+	return stance_ready()
+
+
+## 架式落空、還在收招:有破綻。
+func ai_open() -> bool:
+	return state == State.CAST and _cast_anim == "stance" and _stance_time <= 0.0
+
+
+## 隱身一陣子之後就出手(瞬身到背後)。
+func ai_wants_attack() -> bool:
+	return stealthed() and _stealth_time < (STEALTH_TIME_ASSASSIN if has_card("assassin") else STEALTH_TIME) - 0.5
+
+
+func ai_saving_energy() -> bool:
+	return ai_saves_this_round and energy < SUPER_COST and not _deck.is_empty()
+
+
+## 隱身:不在隱身中、不是在存氣才用;太遠也不用(白白浪費時間)。
+func ai_skill_range() -> float:
+	return 520.0 if not stealthed() and not ai_saving_energy() and energy >= STEALTH_COST else 0.0
+
+
+func ai_skill_lane() -> float:
+	return INF
+
+
+## 招式二:迴旋斬要夠近;架式是看對手正在近身出手才擺;賦魔是還沒賦魔就用。
+func ai_skill2_range() -> float:
+	match weapon:
+		Weapon.DAGGER:
+			return 230.0
+		Weapon.SPEAR:
+			return 190.0 if opponent != null and opponent.state == State.ATTACK and not opponent.ai_open() else 0.0
+	return 0.0 if enchanted() else INF
+
+
+func ai_skill2_lane() -> float:
+	match weapon:
+		Weapon.DAGGER:
+			return SPIN_LANE - 8.0
+		Weapon.SPEAR:
+			return LANE_REACH
+	return INF
+
+
+func ai_skill2_ready() -> bool:
+	return energy >= SKILL2_COST and on_ground()
+
+
+func ai_super_lane() -> float:
+	return INF
+
+
+## 氣夠、還有卡牌可以拿就升級(瞬間就開,不會被打斷)。
+func ai_wants_super() -> bool:
+	return energy >= SUPER_COST and not _deck.is_empty()
+
+
+## 拿著雙槍、站得遠的時候不放近身的通用重擊。
+func ai_energy_reserve() -> int:
+	if weapon == Weapon.GUN and opponent != null and absf(opponent.global_position.x - global_position.x) > 160.0:
+		return max_energy
+	return 0
+
+
+# ---------- 顯示 ----------
+
+func _update_status() -> void:
+	var parts: PackedStringArray = [WEAPON_NAMES[weapon]]
+	if not _cards.is_empty():
+		parts.append("Lv.%d" % (_cards.size() + 1))
+	if stealthed():
+		parts.append("隱身 %d" % ceili(_stealth_time))
+	if enchanted():
+		parts.append("賦魔 %d" % ceili(_enchant_time))
+	_status_label.text = "   ".join(parts)
+	_status_label.add_theme_color_override("font_color", WEAPON_COLORS[weapon].lightened(0.3))
+
+
+func _update_visual() -> void:
+	super()
+	var hidden := stealthed() and _hidden_from_viewer()
+	if _has_sprite:
+		if hidden:
+			_sprite.visible = false
+		elif _was_hidden:
+			_sprite.visible = true
+		if stealthed() and not hidden:
+			_sprite.modulate = Color(0.75, 0.7, 1.0, STEALTH_ALPHA)
+		elif stance_ready():
+			_sprite.modulate = Color(0.8, 0.95, 1.5)
+		elif enchanted() and weapon == Weapon.GUN and state in [State.IDLE, State.MOVE, State.JUMP, State.ATTACK]:
+			_sprite.modulate = Color(1.3, 1.0, 0.8)
+	_was_hidden = hidden
+	# 看不到人的時候,頭上的標籤也不能洩漏位置
+	if _status_label != null:
+		_status_label.visible = not hidden
+	if _tag != null:
+		_tag.visible = not hidden
+	if _seal_label != null:
+		_seal_label.visible = not hidden
+
+
+# ---------- 開場演出 ----------
+
+## 開場:系統視窗的提示音,雙匕首一揮。
+func intro_length() -> float:
+	return 1.8
+
+
+func _intro_step(_time: float) -> void:
+	if _intro_at(0.1):
+		scripted_pose("cast")
+		Sfx.play("level_up")
+	if _intro_at(0.7):
+		scripted_pose("attack1")
+		Sfx.play("swing")
+	if _intro_at(1.0):
+		scripted_pose("idle")
+		_intro_line("起來吧", SHADOW_COLOR)

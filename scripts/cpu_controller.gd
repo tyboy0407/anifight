@@ -67,6 +67,9 @@ var _chip_left := 0.0       # 剛被遠處的東西打到(招式、領域):這�
 var _foe_state := -1
 var _foe_ground := 0.0
 var _wake_left := 0.0
+# 對手隱身的時候看不到他:只記得最後看到他的地方
+var _seen_x := 0.0
+var _seen_ground := 0.0
 
 
 func set_enabled(value: bool) -> void:
@@ -99,9 +102,22 @@ func brain() -> CpuBrain:
 
 
 func _physics_process(delta: float) -> void:
+	if fighter != null:
+		# 讓角色知道自己是電腦在操作(代按某位玩家的按鍵做連線測試時不算:那時要照按鍵走,兩邊才會一樣)
+		fighter.cpu_driven = enabled and action_player < 0
 	if not enabled or fighter == null or fighter.opponent == null:
 		return
 	_tick_held(delta)
+	if fighter.world_freeze or fighter.opponent.world_freeze:
+		# 全場暫停(升級系統選卡牌):什麼都不按。代按玩家按鍵的時候,輪到自己選就按攻擊確定
+		if fighter.world_freeze and not fighter.cpu_driven and not _held.has("attack") and randf() < 0.05:
+			_press("attack", TAP)
+		elif not fighter.world_freeze:
+			_release_all()
+		return
+	if not fighter.opponent.ai_hidden():
+		_seen_x = fighter.opponent.global_position.x
+		_seen_ground = fighter.opponent.ground_y
 	if not fighter.input_enabled:
 		_release_all()
 		if _had_input:
@@ -232,6 +248,23 @@ func _decide() -> void:
 		S.ATTACK:
 			_combo(roll, saving, away)
 			return
+
+	# 換武器的角色(例如成振宇):想換、也換得了的時候就換
+	if me.ai_wants_swap() and roll < 0.5:
+		_press("swap", TAP)
+		return
+	# 對手隱身了:看不到人,只能憑最後看到的位置行動
+	if foe.ai_hidden():
+		_lost_target(roll, sharp)
+		return
+	# 對手擺好架式等著反擊(例如成振宇的長槍):出手就會被反擊,先不打、退開一點等他收招
+	if foe.ai_counter_ready() and roll < lerpf(0.45, 0.95, sharp):
+		_release("attack")
+		if distance < me.ai_attack_reach() + 70.0:
+			_move(away, 0.25)
+		else:
+			_stop()
+		return
 
 	# 自己正在飛(例如芙莉蓮的飛行魔法):另一套操作
 	if me.ai_flying():
@@ -518,6 +551,37 @@ func _run_intent(roll: float, saving: bool, distance: float, gap: float, lined: 
 ## 站著等只會一直挨打的時候(對手開著領域、或剛被遠處的東西打到):不等、不退、不跳,壓上去。
 func _pressed() -> bool:
 	return _chip_left > 0.0 or fighter.opponent.ai_field_active()
+
+
+## 對手隱身、看不到人:憑最後看到的位置行動。有時候朝那裡揮一下碰運氣、有時候退開換一條線、有時候站著等。
+## 越強的電腦越會注意地上的腳步灰塵(對手走動的時候),把「最後看到的位置」更新成現在的位置。
+func _lost_target(roll: float, sharp: float) -> void:
+	var me := fighter
+	var foe := fighter.opponent
+	if foe.state == S.MOVE and randf() < lerpf(0.04, 0.3, sharp):
+		_seen_x = foe.global_position.x
+		_seen_ground = foe.ground_y
+	var dx := _seen_x - me.global_position.x
+	var toward := "right" if dx > 0.0 else "left"
+	var away := "left" if dx > 0.0 else "right"
+	var lined := absf(_seen_ground - me.ground_y) <= LANE_ALIGNED
+	if roll < 0.3:
+		# 朝最後看到的地方打打看
+		if absf(dx) <= me.ai_attack_reach() and lined:
+			_stop()
+			_press("attack", TAP)
+		else:
+			_move(toward, 0.25)
+			_lane_to(_seen_ground, 0.25)
+	elif roll < 0.6:
+		# 退開、換一條線:他多半會繞到背後
+		if _room_behind(away) > DODGE_ROOM:
+			_move(away, 0.3)
+		else:
+			_move(toward, 0.3)
+		_lane_to(_offset_lane(FLANK_OFFSET), 0.3)
+	else:
+		_stop()
 
 
 ## 自己還在硬直或起身中:對手就在打得到的地方的話,先按普攻(按鍵會被記住,能動的那一刻就出手)。

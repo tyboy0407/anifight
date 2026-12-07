@@ -54,7 +54,7 @@ const HITSTOP_GUARD := 0.04   # 打在屏障上(無下限、防禦魔法這類�
 const HITSTOP_KO := 0.22      # 打倒對手的最後一擊
 const HITSTOP_SHAKE := 3.0    # 定格期間,挨打的一方左右抖動的幅度(像素)
 const INPUT_BUFFER := 0.12    # 按鍵提早這麼久按下也算數(收招、定格、落地前先按好)
-const BUFFERED_ACTIONS: Array[String] = ["attack", "jump", "skill", "skill2", "special", "super", "escape"]
+const BUFFERED_ACTIONS: Array[String] = ["attack", "jump", "skill", "skill2", "special", "super", "escape", "swap"]
 const EFFECTS_DIR := "res://assets/effects"
 const EFFECTS_FX_DIR := "res://assets/effects_fx"
 const EFFECTS_FX2_DIR := "res://assets/effects2_fx"  # 第一張排不下的特效;用名字找,不必管在哪一張
@@ -137,6 +137,13 @@ var _pad := 0         # 這一格按著哪些鍵
 var _pad_before := 0  # 上一格按著哪些鍵
 ## 整個人的染色(故事裡用同一套圖的另一個人);一般對戰是白色,也就是不染。
 var look_tint := Color.WHITE
+## 這個角色現在是不是由電腦操作(CpuController 會設定)。會隱身的角色用它決定要不要在玩家的畫面上真的消失。
+var cpu_driven := false
+## 「全場暫停」(升級系統這類讓時間停下來的招式):為 true 的時候對戰場景什麼都不推進,
+## 只有每一格呼叫這個角色的 freeze_tick();角色自己把它設回 false,對戰就繼續。
+var world_freeze := false
+var _freeze_paused := false       # 全場暫停時有沒有把動畫停住
+var _tag: Label                   # 頭上的 1P / 2P
 var _intro_clock := -1.0          # 開場演出演到第幾秒;-1 是沒有在演
 var _intro_before := -1.0         # 上一格演到第幾秒(判斷「剛好演到某個時間點」用)
 var _intro_home := Vector2.ZERO   # 開場演出開始時站的位置;演完回到這裡
@@ -297,6 +304,30 @@ func apply_story(setup: Dictionary) -> void:
 ## 觸控按鈕與按鍵提示就不顯示它。
 func action_available(_key: String) -> bool:
 	return true
+
+
+## 全場暫停期間每一格呼叫一次(只有開啟暫停的那個角色):在這裡讀按鍵、決定什麼時候結束暫停。
+func freeze_tick(_delta: float) -> void:
+	world_freeze = false
+
+
+## 全場暫停開始 / 結束:把動畫停在這一格 / 接著播。
+func freeze_visual(frozen: bool) -> void:
+	if not _has_sprite:
+		return
+	if frozen:
+		if _sprite.is_playing():
+			_sprite.pause()
+			_freeze_paused = true
+	elif _freeze_paused:
+		_freeze_paused = false
+		_sprite.play()
+
+
+## 給觸控按鈕的提示:這個角色有沒有「切換」鍵(跳躍鍵下方那一顆)。有的話回傳 {"text": 按鈕上的字};
+## 冷卻用 skill_cooldown("swap")。沒有就回傳空字典,按鈕不顯示。
+func swap_info() -> Dictionary:
+	return {}
 
 
 ## 回合開始時重置角色。
@@ -1028,6 +1059,21 @@ func meter_info() -> Dictionary:
 
 ## 給電腦對手的提示:現在是不是該馬上按普通攻擊(有「某招之後按普攻追擊」的角色覆寫)。
 func ai_wants_attack() -> bool:
+	return false
+
+
+## 給電腦對手的提示:現在要不要按切換鍵(有武器切換的角色覆寫)。
+func ai_wants_swap() -> bool:
+	return false
+
+
+## 給電腦對手的提示:自己現在是不是隱身中(對手的電腦看不到人,只記得最後看到的位置)。
+func ai_hidden() -> bool:
+	return false
+
+
+## 給電腦對手的提示:自己現在擺著「被打到就反擊」的架式(對手的電腦這時候不該出手)。
+func ai_counter_ready() -> bool:
 	return false
 
 
@@ -2417,6 +2463,7 @@ func _load_sprite() -> void:
 		return  # 替身不另外掛玩家標籤
 	# 同角色對戰時靠頭上的標籤分辨玩家。
 	var tag := Label.new()
+	_tag = tag
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tag.text = "%dP" % player_id
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

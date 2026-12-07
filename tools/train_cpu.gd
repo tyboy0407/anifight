@@ -12,7 +12,7 @@ extends SceneTree
 const ROSTER := [
 	["gojo", 0, 0], ["gojo_young", 0, 1], ["gojo_shibuya", 0, 2], ["sukuna", 1, 0], ["yuta", 2, 0], ["yuji", 3, 0],
 	["megumi", 4, 0], ["toji", 5, 0], ["minato", 6, 0], ["sasuke", 7, 0], ["kaneki", 8, 0], ["kakashi", 9, 0],
-	["naruto", 10, 0], ["geto", 11, 0], ["geto_young", 11, 1], ["jiraiya", 12, 0], ["frieren", 13, 0],
+	["naruto", 10, 0], ["geto", 11, 0], ["geto_young", 11, 1], ["jiraiya", 12, 0], ["frieren", 13, 0], ["jinwoo", 14, 0],
 ]
 const MATCH_SECONDS := 400.0   # 一場最多模擬這麼久(遊戲裡的時間)
 const TRAIN_SKILL := 0.75

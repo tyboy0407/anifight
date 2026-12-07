@@ -263,6 +263,7 @@ EYES = {
     "fox": ["L______", "_LLLLLL", "_wwIIww", "__lll__"],
     "half": ["_eeeee_", "LLLLLLL", "_wIPIw_", "_wIPIw_", "__lll__"],
     "sharingan": ["LLLLLLL", "wIIPIIw", "wIICIIw", "wIPIPIw", "_lllll_"],
+    "glow": ["LLLLLL_", "LwiIIiL", "LwIWWIw", "_wiIIiw", "__lll__"],  # 發光的眼睛:沒有瞳孔,虹膜中心一團白光
 }
 BROWS = {
     "flat": ["LLLLLL"],
@@ -844,11 +845,63 @@ def frieren(cv: Canvas) -> None:
     ), cast=(0, 2))
 
 
+def repaint(a: np.ndarray, old: Mat, new: Mat) -> None:
+    """把一塊圖裡的某種材質整個換成另一種(膚色特別白的角色用:先照一般膚色畫,再換掉)。"""
+    for src, dst in zip(old, new):
+        a[(a[..., :3] == src).all(axis=-1) & (a[..., 3] > 0)] = (*dst, 255)
+
+
+def jinwoo(cv: Canvas) -> None:
+    coat, hair = mat(c01(0.1, 0.1, 0.14), light=(72, 72, 100)), mat(c01(0.08, 0.08, 0.11))
+    shirt, trim = mat(c01(0.25, 0.25, 0.34)), c01(0.3, 0.27, 0.46)
+    pale = mat((252, 232, 220), dark=(218, 180, 172), light=(255, 244, 236))
+    violet, glow = c01(0.47, 0.44, 1.0), (198, 180, 255)
+    # 敞開的黑色長大衣,裡面一件深色的上衣
+    top = body(cv, coat, cut=poly((31, 57), (48, 57), (44, H), (36, H)), seam=False)
+    repaint(cv.a, SKIN, pale)
+    cv.put(Part().solid(poly((31, 62), (36, 64), (43, 64), (48, 62), (46, H), (33, H)), shirt, sh=2, hi=0))
+    top.flat(line((30, 58), (35, H - 1)) | line((49, 58), (44, H - 1)), trim, inside=True)  # 門襟的暗紫色滾邊
+    cv.put(top)
+    # 立起來的高領
+    c = Part().solid(both(poly((33, 64), (31, 49), (26, 51), (22, 61), (25, 69), (34, 79))), coat, sh=2, hi=1)
+    c.flat(both(line((31, 50), (33, 63))), trim, inside=True)
+    cv.put(c)
+    h = head()
+    brows(h, "angry", hair.b)
+    eyes(h, "glow", violet, sclera=(226, 218, 255))
+    h.flat(both(box(30, 40, 34, 40)), mix(SKIN.b, violet, 0.3))  # 眼睛底下映著一抹淡淡的紫光
+    nose(h)
+    mouth(h, "flat")
+    repaint(h.a, SKIN, pale)
+    cv.put(h, cast=(0, 3))
+    cv.put(Part().locks(
+        hair,
+        cap(8, 35, 21),
+        # 頭頂與兩側亂翹的短刺
+        spike((21, 16), (26, 11), (16, 9)), spike((54, 11), (59, 16), (64, 9)),
+        spike((24, 12), (31, 9), (24, 3)), spike((49, 9), (56, 12), (57, 4)),
+        spike((29, 10), (38, 8), (33, 2)), spike((41, 8), (50, 10), (47, 2)),
+        spike((35, 9), (44, 9), (40, 3)),
+        spike((20, 22), (22, 29), (14, 24)), spike((58, 29), (60, 22), (66, 25)),
+        spike((20, 28), (23, 34), (16, 33)), spike((57, 34), (60, 28), (64, 33)),
+        # 蓋住額頭的瀏海:幾綹垂到眉眼之間
+        poly((20, 20), (26, 17), (26, 31), (23, 39)), poly((53, 17), (59, 20), (56, 39), (53, 31)),
+        spike((24, 17), (33, 14), (29, 33)), spike((46, 14), (55, 17), (51, 32)),
+        spike((30, 15), (38, 13), (35, 31)), spike((42, 13), (50, 15), (46, 30)),
+        spike((35, 13), (45, 13), (41, 36)),
+    ), cast=(0, 2))
+    # 發光的眼睛:眼角往外上方拖出一道光,蓋在頭髮上(不描邊)
+    wisp = Part().flat(both(line((28, 36), (25, 33), (22, 32))), glow)
+    wisp.flat(both(line((27, 36), (25, 34))), mix(glow, violet, 0.6))
+    wisp.px(21, 31, mix(glow, violet, 0.6), mirror=True)
+    cv.put(wisp, outline=None)
+
+
 CHARACTERS = {
     "gojo": gojo, "gojo_young": gojo_young, "gojo_shibuya": gojo_shibuya, "sukuna": sukuna, "yuta": yuta,
     "yuji": yuji, "megumi": megumi, "toji": toji, "minato": minato, "sasuke": sasuke, "kaneki": kaneki,
     "kakashi": kakashi, "naruto": naruto, "geto": geto, "geto_young": geto_young, "jiraiya": jiraiya,
-    "frieren": frieren,
+    "frieren": frieren, "jinwoo": jinwoo,
 }
 
 

@@ -19,6 +19,7 @@ const SERIES: Array[Dictionary] = [
 	{"id": "naruto", "name": "火影忍者", "color": Color(1.0, 0.6, 0.2)},
 	{"id": "tokyo_ghoul", "name": "東京喰種", "color": Color(0.9, 0.2, 0.26)},
 	{"id": "frieren", "name": "葬送的芙莉蓮", "color": Color(0.5, 0.82, 0.74)},
+	{"id": "solo_leveling", "name": "我獨自升級", "color": Color(0.45, 0.5, 1.0)},
 ]
 
 ## 新增角色時在這裡加一筆。series 是所屬系列的 id(見 SERIES);skills 依序是:招式一、招式二、大招(超必殺)。
@@ -311,6 +312,31 @@ const CHARACTERS: Array[Dictionary] = [
 每 3 秒 1 格氣,再跳一次解除
 飛行瞄準高低,不能放大招",
 	},
+	{
+		"name": "成振宇",
+		"series": "solo_leveling",
+		"scene": "res://scenes/characters/jinwoo.tscn",
+		"sprites": "res://assets/characters/jinwoo",
+		"hair": Color(0.08, 0.08, 0.12),
+		"skills": ["隱身(1格)", "武器招式(1格)", "升級系統(3格)"],
+		# 鍵盤提示多列一顆「切換」鍵(P1 是 Y、P2 是數字鍵 7)
+		"swap": "切換武器",
+		# 選角說明視窗的文字,依序是:招式一、招式二、大招、特殊機制
+		"info": [
+			"隱身 3 秒:對手看不到你(走動時地上有淡淡的腳步),但還是打得到你,被打中就現形。隱身中按普攻會瞬身到對手背後出手,同時解除隱身。",
+			"跟著手上的武器變化。雙匕首「迴旋斬」:向前滑步旋轉,斬擊周圍一圈。長槍「架式」:1 秒內不能移動,這時被任何攻擊打中會瞬身到對手背後,用長槍把人挑起再砸向地面。雙槍「賦魔」:5 秒內槍擊會讓對手燒傷。",
+			"時間暫停,從兩張卡牌選一張(10 秒內),效果維持到整場比賽結束。一共 12 張,拿過的不會再出現:力量、體力、敏捷、感知、智力、魔力容量、暗殺者、武器大師、短劍精通、長槍精通、槍械精通、吸血。",
+			"武器系統:跳躍鍵下方的切換鍵輪流換成雙匕首、長槍、雙槍,每次切換後冷卻 5 秒。雙匕首:揮擊、踢、繞到背後 X 斬。長槍:連刺三下後大範圍橫掃(上下也掃得到)。雙槍:遠距離射擊兩槍、後跳轉身一槍、跳起來往斜下連開三槍。",
+		],
+		"summary": "武器系統:切換鍵換武器
+雙匕首 → 長槍 → 雙槍
+每次切換冷卻 5 秒
+隱身:3 秒,普攻瞬身背刺
+招式二跟著武器變化
+迴旋斬 / 架式反擊 / 賦魔
+升級系統:暫停選卡牌
+卡牌效果整場保留",
+	},
 ]
 
 ## 雙方選到的角色索引。直接執行對戰場景時使用這組預設值。
@@ -346,31 +372,33 @@ static var _initialized: bool = false
 
 # ---------- 真人對戰(連線) ----------
 ## 連線對戰時每一格要同步的按鍵,順序就是傳輸時的位元順序(改了順序,雙方的版本就不相容)。
-const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "jump", "dash", "special", "escape", "skill",
+## 第 7 個原本是衝刺(已經拿掉),現在是「切換」(有武器切換的角色用)。
+const NET_ACTIONS: Array[String] = ["left", "right", "up", "down", "attack", "jump", "swap", "special", "escape", "skill",
 		"skill2", "super", "teleport"]
 ## 連線雙方的遊戲內容要一樣才能同步。改了會影響對戰結果的東西(招式數值、角色、同步的做法)就把這個數字加一,
 ## 版本不同的兩個人會在房間裡被擋下來,不會打到一半才不同步。
-const NET_VERSION := 17
+const NET_VERSION := 18
 # 方向鍵是上下左右走動(場地有縱深);每一招有自己的按鍵,沒有「方向 + 按鍵」的組合。
-# 防禦、衝刺、幽步已經拿掉:NET_ACTIONS 裡的 dash、teleport 留著位置但沒有按鍵會按它。
+# 防禦、衝刺、幽步已經拿掉:NET_ACTIONS 裡的 teleport 留著位置但沒有按鍵會按它。
+# swap 是「切換」(成振宇換武器):P1 是 Y、P2 是數字鍵 7。
 const P1_KEYS := {
 	"left": KEY_A, "right": KEY_D, "up": KEY_W, "down": KEY_S,
 	"attack": KEY_J, "jump": KEY_K,
 	"skill": KEY_U, "skill2": KEY_I, "super": KEY_O,
-	"special": KEY_L, "escape": KEY_H,
+	"special": KEY_L, "escape": KEY_H, "swap": KEY_Y,
 }
 const P2_KEYS := {
 	"left": KEY_LEFT, "right": KEY_RIGHT, "up": KEY_UP, "down": KEY_DOWN,
 	"attack": KEY_KP_1, "jump": KEY_KP_2,
 	"skill": KEY_KP_4, "skill2": KEY_KP_5, "super": KEY_KP_6,
-	"special": KEY_KP_3, "escape": KEY_KP_0,
+	"special": KEY_KP_3, "escape": KEY_KP_0, "swap": KEY_KP_7,
 }
 const PAD_BUTTONS := {
 	"left": JOY_BUTTON_DPAD_LEFT, "right": JOY_BUTTON_DPAD_RIGHT,
 	"up": JOY_BUTTON_DPAD_UP, "down": JOY_BUTTON_DPAD_DOWN,
 	"attack": JOY_BUTTON_X, "jump": JOY_BUTTON_A,
 	"skill": JOY_BUTTON_LEFT_SHOULDER, "skill2": JOY_BUTTON_RIGHT_SHOULDER, "super": JOY_BUTTON_Y,
-	"special": JOY_BUTTON_B, "escape": JOY_BUTTON_RIGHT_STICK,
+	"special": JOY_BUTTON_B, "escape": JOY_BUTTON_RIGHT_STICK, "swap": JOY_BUTTON_LEFT_STICK,
 }
 ## 手把的左搖桿也可以走動:推過這個量才算。
 const PAD_STICK := {"left": [JOY_AXIS_LEFT_X, -1.0], "right": [JOY_AXIS_LEFT_X, 1.0],

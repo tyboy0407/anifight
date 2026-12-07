@@ -6,6 +6,7 @@ extends CanvasLayer
 ## 左下:圓形的搖桿,上下左右(含斜向)走動。場地有縱深:往上推是往裡走,往下推是往外走。
 ## 右下:大圓的普攻,周圍是招式一、招式二、大招(超必殺)、跳。
 ##       挨打、可以脫出的時候,右下角會多出一顆「脫出」。倒地時按跳或普攻可以快一點起身。
+##       會換武器的角色(成振宇)在跳的下方多一顆「切換」,上面寫著現在拿的武器;挨打時讓位給「脫出」。
 ## 上方:回選角。整場結束時在畫面中央顯示「再戰一場 / 回選角」。
 
 signal rematch_requested
@@ -32,7 +33,7 @@ const GLOW_PULSE := 0.18           # 明暗起伏的幅度
 const GLOW_FLICKER := 0.09         # 閃電每隔多久換一次形狀
 const GLOW_BOLTS := 6
 const GLOW_DARK := Color(0.05, 0.02, 0.04)
-const COOLDOWN_KEYS: Array[String] = ["skill", "skill2", "super"]
+const COOLDOWN_KEYS: Array[String] = ["skill", "skill2", "super", "swap"]
 const COOLDOWN_GREY := Color(0.38, 0.38, 0.42)   # 冷卻中按鈕的顏色
 
 ## 按鈕配置。offset 是按鈕中心離「所在那一側的下方角落」的距離;size 是直徑或寬高。
@@ -44,6 +45,8 @@ const LAYOUT := [
 	{"key": "jump", "action": "jump", "shape": "circle", "side": "right", "offset": Vector2(48, 186), "size": Vector2(92, 92), "text": "跳", "font": 24},
 	# 脫出:平常藏著,挨打、可以脫出的時候才出現
 	{"key": "escape", "action": "escape", "shape": "circle", "side": "right", "offset": Vector2(49, 60), "size": Vector2(86, 86), "text": ESCAPE_TEXT, "font": 22},
+	# 切換武器:只有會換武器的角色才有,和脫出同一個位置(跳的下方)
+	{"key": "swap", "action": "swap", "shape": "circle", "side": "right", "offset": Vector2(49, 60), "size": Vector2(86, 86), "text": "切換", "font": 17},
 ]
 
 ## 要操作的玩家編號
@@ -54,6 +57,8 @@ var fighter: Fighter
 var _buttons: Array[Dictionary] = []  # {key, node, side, offset}
 var _escape_button: TouchScreenButton
 var _escape_label: Label
+var _swap_button: TouchScreenButton
+var _swap_label: Label
 var _stick: Node2D            # 搖桿的底座(位置就是中心)
 var _stick_knob: Node2D
 var _stick_finger := -1       # 按在搖桿上的是第幾根手指;-1 = 沒有
@@ -96,6 +101,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_update_escape_button()
+	_update_swap_button()
 	_update_skill_glow(delta)
 	_update_cooldowns()
 
@@ -198,6 +204,14 @@ func _update_escape_button() -> void:
 	if usable:
 		var affordable := fighter.energy >= fighter.escape_cost()
 		_escape_label.modulate = Color(1.0, 0.75, 0.35) if affordable else Color(0.6, 0.6, 0.6)
+
+
+## 切換武器的按鈕:角色有武器可以換才出現,上面寫著現在拿的是哪一把;「脫出」出現的時候先讓位。
+func _update_swap_button() -> void:
+	var info: Dictionary = fighter.swap_info() if fighter != null else {}
+	_swap_button.visible = not info.is_empty() and not _escape_button.visible
+	if _swap_button.visible:
+		_swap_label.text = str(info.get("text", "切換"))
 
 
 # ---------- 招式一的黑閃光芒 ----------
@@ -310,6 +324,10 @@ func _add_button(spec: Dictionary) -> void:
 	if spec.key == "escape":
 		_escape_button = button
 		_escape_label = label
+		button.visible = false
+	elif spec.key == "swap":
+		_swap_button = button
+		_swap_label = label
 		button.visible = false
 	elif spec.key == "skill":
 		_skill_button = button

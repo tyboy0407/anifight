@@ -260,6 +260,49 @@ const STYLES := [
 		"sword": true, "wand": true, "blade_color": Color(0.66, 0.2, 0.22), "guard_color": Color(0.8, 0.22, 0.26),
 		"moves": "frieren",
 	},
+	# 成振宇(《我獨自升級》):黑色的短刺蝟頭、蒼白的皮膚、發著藍紫色光的眼睛;黑色的高領長大衣(下襬到膝蓋,
+	# 滾一道暗紫色的邊)敞開著、露出裡面的深色上衣,黑色長褲與深色靴子。平常站得直挺挺的,雙手垂在身側。
+	# 同一個人三套圖,只差在武器("weapon"):雙短刀(jinwoo)、長槍(jinwoo_spear)、雙槍(jinwoo_gun)。
+	# "dual" 是兩隻手都拿;各有自己的出招動作(見 _jinwoo_animations 那三個函式)。
+	{
+		"id": "jinwoo",
+		"skin": Color(0.99, 0.91, 0.86),
+		"hair": Color(0.08, 0.08, 0.11), "spiky": true, "blindfold": false, "marks": false,
+		"top": Color(0.1, 0.1, 0.14), "sleeve": Color(0.1, 0.1, 0.14),
+		"pants": Color(0.14, 0.14, 0.19), "sash": Color(0, 0, 0, 0),
+		"eye": Color(0.47, 0.44, 1.0), "eye_glow": Color(0.76, 0.64, 1.0), "shaggy": true,
+		"vest": Color(0.25, 0.25, 0.34), "long_coat": Color(0.3, 0.27, 0.46), "boots": Color(0.19, 0.18, 0.25),
+		# 雙短刀:深色的刀身,刀刃一道紫光
+		"sword": true, "weapon": "daggers", "dual": true, "blade_length": 9,
+		"blade_color": Color(0.36, 0.3, 0.6), "guard_color": Color(0.82, 0.72, 1.0),
+		"moves": "jinwoo",
+	},
+	{
+		"id": "jinwoo_spear",
+		"skin": Color(0.99, 0.91, 0.86),
+		"hair": Color(0.08, 0.08, 0.11), "spiky": true, "blindfold": false, "marks": false,
+		"top": Color(0.1, 0.1, 0.14), "sleeve": Color(0.1, 0.1, 0.14),
+		"pants": Color(0.14, 0.14, 0.19), "sash": Color(0, 0, 0, 0),
+		"eye": Color(0.47, 0.44, 1.0), "eye_glow": Color(0.76, 0.64, 1.0), "shaggy": true,
+		"vest": Color(0.25, 0.25, 0.34), "long_coat": Color(0.3, 0.27, 0.46), "boots": Color(0.19, 0.18, 0.25),
+		# 長槍:單手拿,深色的槍桿、帶紫光的槍頭("blade_length" 是整把槍的長度)
+		"sword": true, "weapon": "spear", "blade_length": 36,
+		"blade_color": Color(0.4, 0.36, 0.58), "guard_color": Color(0.76, 0.64, 1.0),
+		"moves": "jinwoo_spear",
+	},
+	{
+		"id": "jinwoo_gun",
+		"skin": Color(0.99, 0.91, 0.86),
+		"hair": Color(0.08, 0.08, 0.11), "spiky": true, "blindfold": false, "marks": false,
+		"top": Color(0.1, 0.1, 0.14), "sleeve": Color(0.1, 0.1, 0.14),
+		"pants": Color(0.14, 0.14, 0.19), "sash": Color(0, 0, 0, 0),
+		"eye": Color(0.47, 0.44, 1.0), "eye_glow": Color(0.76, 0.64, 1.0), "shaggy": true,
+		"vest": Color(0.25, 0.25, 0.34), "long_coat": Color(0.3, 0.27, 0.46), "boots": Color(0.19, 0.18, 0.25),
+		# 雙槍:兩隻手各一把深色的手槍
+		"sword": true, "weapon": "pistols", "dual": true,
+		"blade_color": Color(0.33, 0.34, 0.45), "guard_color": Color(0.72, 0.74, 0.88),
+		"moves": "jinwoo_gun",
+	},
 ]
 
 ## 站姿(格鬥架式)。其他姿勢只寫和它不同的關節。
@@ -275,6 +318,7 @@ var _image: Image
 var _origin := Vector2i.ZERO
 var _style: Dictionary
 var _unmasked := false  # 正在畫的這一格:眼罩是不是拉下來了
+var _pose: Dictionary  # 正在畫的這一格的姿勢(畫武器時要查它指定的方向)
 
 
 func _initialize() -> void:
@@ -1163,6 +1207,383 @@ func _frieren_animations() -> Array:
 	]
 
 
+## 成振宇三套圖共用的身體:站得直挺挺的,兩腳自然分開。
+func _jinwoo_stand() -> Dictionary:
+	return {"head": v(25, 12), "neck": v(24, 18), "hip": v(24, 31),
+		"foot_b": v(21, 46), "knee_b": v(22, 39), "foot_f": v(28, 46), "knee_f": v(27, 39)}
+
+
+## 成振宇跳在半空中的身體:雙腳縮起來。
+func _jinwoo_air() -> Dictionary:
+	return {"head": v(24, 11), "neck": v(24, 17), "hip": v(24, 29),
+		"foot_b": v(20, 41), "knee_b": v(18, 35), "foot_f": v(29, 39), "knee_f": v(31, 33)}
+
+
+## 通用動作 name 的每一格再加上 changes 裡對應的那一份(格數比 changes 多的話,後面的沿用最後一份)。
+## 成振宇的武器在倒地、起身、被打飛這些姿勢要另外指定方向,才不會插進地面或伸出格子。
+func _generic_with(name: String, changes: Array) -> Dictionary:
+	for animation: Dictionary in _animations():
+		if animation.name != name:
+			continue
+		var frames: Array = []
+		for index in (animation.frames as Array).size():
+			frames.append((animation.frames[index] as Dictionary).merged(changes[mini(index, changes.size() - 1)], true))
+		return {"name": name, "fps": animation.fps, "loop": animation.loop, "frames": frames}
+	return {}
+
+
+## 成振宇的站立與走路:腳步照通用的走,上半身換成 upper(每套武器自己的拿法)。
+func _jinwoo_idle_walk(upper: Dictionary) -> Array:
+	var stand := _jinwoo_stand().merged(upper, true)
+	var breathe := {"head": v(25, 13), "neck": v(24, 19)}
+	var sunk := breathe.merged({"hand_f": (upper.hand_f as Vector2i) + Vector2i(0, 1), "hand_b": (upper.hand_b as Vector2i) + Vector2i(0, 1)})
+	var walk: Array = []
+	for animation: Dictionary in _animations():
+		if animation.name != "walk":
+			continue
+		for frame: Dictionary in animation.frames:
+			var step := stand.duplicate()
+			for joint: String in ["foot_b", "knee_b", "foot_f", "knee_f"]:
+				step[joint] = frame[joint]
+			if (frame.head as Vector2i).y > 13:
+				step.merge(breathe, true)
+			walk.append(pose(step))
+	return [
+		{"name": "idle", "fps": 5, "loop": true, "frames": [pose(stand), pose(stand.merged(breathe, true)), pose(stand.merged(sunk, true)), pose(stand)]},
+		{"name": "walk", "fps": 10, "loop": true, "frames": walk},
+	]
+
+
+## 成振宇(雙短刀)專用的動作:同名的取代通用動作,其餘的加在後面。
+## 兩把刀一直拿在手上;姿勢裡的 "aim_f" / "aim_b" 是那隻手的刀尖朝哪裡(沒寫就順著前臂)。
+func _jinwoo_animations() -> Array:
+	var stand := _jinwoo_stand()
+	var air := _jinwoo_air()
+	# 雙手垂在身側,刀尖朝下、微微往外張
+	var down_f := {"hand_f": v(30, 31), "elbow_f": v(28, 25), "aim_f": Vector2(0.6, 0.8)}
+	var down_b := {"hand_b": v(19, 31), "elbow_b": v(21, 25), "aim_b": Vector2(-0.6, 0.8)}
+	var relaxed := stand.merged(down_f).merged(down_b)
+	# 第一段:前手舉高、往前劈下去的那一格
+	var slash := {"head": v(27, 13), "neck": v(26, 19), "hand_f": v(37, 25), "elbow_f": null, "aim_f": Vector2(1.0, 0.25)}
+	# 第二段:前踢踢到底,身體往後仰,前手的刀護在胸前、後手往後甩開
+	var kick := {"head": v(20, 14), "neck": v(21, 20), "hip": v(23, 31), "foot_f": v(43, 26), "knee_f": v(33, 29),
+		"hand_f": v(27, 25), "elbow_f": v(24, 27), "aim_f": Vector2(0.5, -0.85), "hand_b": v(14, 24), "elbow_b": null, "aim_b": Vector2(-0.9, 0.4)}
+	# 第三段:兩把刀舉過頭頂、交叉著往下斬(兩把刀在身前疊成一個 X)
+	var raised := {"hand_f": v(31, 12), "elbow_f": v(31, 18), "aim_f": Vector2(0.4, -0.9),
+		"hand_b": v(21, 12), "elbow_b": v(20, 17), "aim_b": Vector2(-0.45, -0.9)}
+	var crossed := {"head": v(28, 15), "neck": v(27, 21), "hip": v(25, 32), "knee_f": v(30, 40), "foot_b": v(17, 46), "knee_b": v(20, 40),
+		"hand_f": v(35, 30), "elbow_f": null, "aim_f": Vector2(0.8, -0.6), "hand_b": v(35, 24), "elbow_b": null, "aim_b": Vector2(0.8, 0.6)}
+	# 迴旋斬:壓低身體、兩腳前後跨開滑出去,雙手往兩邊張開;轉到一半的那一格手收在身前
+	var slide := {"head": v(25, 15), "neck": v(24, 21), "hip": v(24, 33),
+		"foot_b": v(14, 46), "knee_b": v(18, 41), "foot_f": v(34, 46), "knee_f": v(30, 40)}
+	var spread := slide.merged({"hand_f": v(37, 23), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "hand_b": v(10, 23), "elbow_b": null, "aim_b": Vector2(-1.0, 0.0)})
+	var tucked := {"head": v(24, 15), "neck": v(24, 21), "hip": v(24, 33),
+		"foot_b": v(20, 46), "knee_b": v(20, 41), "foot_f": v(29, 46), "knee_f": v(29, 41),
+		"hand_f": v(30, 27), "elbow_f": v(30, 23), "aim_f": Vector2(0.75, 0.65), "hand_b": v(19, 27), "elbow_b": v(18, 23), "aim_b": Vector2(-0.75, 0.65)}
+	# 招式:雙刀收在腰後、整個人踏出去雙刀一起刺
+	var lunge := {"head": v(29, 14), "neck": v(27, 20), "hip": v(25, 31), "foot_b": v(15, 46), "knee_b": v(19, 39),
+		"hand_f": v(36, 21), "elbow_f": null, "aim_f": Vector2(1.0, -0.1), "hand_b": v(36, 26), "elbow_b": null, "aim_b": Vector2(1.0, 0.1)}
+	var animations := _jinwoo_idle_walk(down_f.merged(down_b))
+	animations.append_array([
+		# 雙刀交叉護在面前
+		{"name": "guard", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 14), "neck": v(23, 20), "hip": v(23, 32),
+				"hand_f": v(32, 17), "elbow_f": v(31, 24), "aim_f": Vector2(-0.45, -0.9),
+				"hand_b": v(30, 21), "elbow_b": v(27, 26), "aim_b": Vector2(0.55, -0.85)}, true)),
+		]},
+		# 第一段:前手舉高、往前劈下去、收勢
+		{"name": "attack1", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged({"hand_f": v(31, 11), "elbow_f": v(29, 17), "aim_f": Vector2(-0.3, -0.95)}, true)),
+			pose(relaxed.merged(slash, true)),
+			pose(relaxed.merged({"hand_f": v(34, 30), "elbow_f": v(30, 26), "aim_f": Vector2(0.75, 0.65)}, true)),
+		]},
+		# 第二段:往前踢一腳
+		{"name": "attack2", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged({"hip": v(23, 31), "foot_f": v(27, 40), "knee_f": v(31, 34),
+				"hand_f": v(29, 24), "elbow_f": v(25, 26), "aim_f": Vector2(0.5, -0.85)}, true)),
+			pose(relaxed.merged(kick, true)),
+			pose(relaxed.merged(kick, true).merged({"foot_f": v(43, 27), "knee_f": v(33, 30), "hand_b": v(14, 25)}, true)),
+			pose(relaxed.merged({"foot_f": v(32, 42), "knee_f": v(31, 36), "hand_f": v(29, 26), "elbow_f": v(26, 26), "aim_f": Vector2(0.6, -0.8)}, true)),
+		]},
+		# 第三段:雙刀舉過頭頂(兩格)、交叉往下斬(第 2 格斬到)、斬到底、收勢
+		{"name": "attack3", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(raised, true)),
+			pose(stand.merged(raised, true).merged({"head": v(24, 11), "neck": v(24, 17), "hip": v(24, 30),
+				"hand_f": v(30, 12), "hand_b": v(20, 12)}, true)),
+			pose(stand.merged(crossed, true)),
+			pose(stand.merged(crossed, true).merged({"head": v(28, 16), "hand_f": v(34, 33), "aim_f": Vector2(0.85, -0.5),
+				"hand_b": v(34, 27), "aim_b": Vector2(0.85, 0.5)}, true)),
+			pose(relaxed.merged({"head": v(26, 13), "neck": v(25, 19), "hand_f": v(32, 29), "elbow_f": v(29, 25), "aim_f": Vector2(0.7, 0.7),
+				"hand_b": v(26, 30), "elbow_b": v(23, 25), "aim_b": Vector2(0.5, 0.85)}, true)),
+		]},
+		# 空中攻擊:刀舉高、往斜下方劈、劈到底(停在最後一格)
+		{"name": "air_attack", "fps": 12, "loop": false, "frames": [
+			pose(air.merged({"hand_f": v(32, 11), "elbow_f": v(31, 17), "aim_f": Vector2(-0.2, -1.0),
+				"hand_b": v(16, 22), "elbow_b": null, "aim_b": Vector2(-0.9, -0.3)}, true)),
+			pose(air.merged({"head": v(26, 12), "neck": v(25, 18), "hand_f": v(36, 27), "elbow_f": null, "aim_f": Vector2(0.6, 0.8),
+				"hand_b": v(15, 20), "elbow_b": null, "aim_b": Vector2(-0.9, -0.3)}, true)),
+			pose(air.merged({"head": v(26, 12), "neck": v(25, 18), "hand_f": v(33, 32), "elbow_f": v(31, 26), "aim_f": Vector2(0.3, 0.95),
+				"hand_b": v(15, 19), "elbow_b": null, "aim_b": Vector2(-0.9, -0.3)}, true)),
+		]},
+		# 迴旋斬(一邊滑行一邊轉,四格循環):面向前張開雙刀、轉成背對鏡頭、面向後張開雙刀、轉回來
+		{"name": "spin", "fps": 14, "loop": true, "frames": [
+			pose(spread),
+			pose(tucked.merged({"back_head": true})),
+			pose(spread.merged({"hand_f": v(37, 22), "hand_b": v(10, 24), "mirror": true}, true)),
+			pose(tucked.merged({"head": v(25, 15), "aim_f": Vector2(0.75, -0.65), "aim_b": Vector2(-0.75, -0.65),
+				"hand_f": v(30, 25), "hand_b": v(19, 25), "elbow_f": v(31, 27), "elbow_b": v(17, 27)}, true)),
+		]},
+		{"name": "special", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged({"hip": v(23, 31), "hand_f": v(21, 25), "elbow_f": v(25, 27), "aim_f": Vector2(-0.9, -0.4),
+				"hand_b": v(19, 28), "elbow_b": v(22, 29), "aim_b": Vector2(-0.9, 0.15)}, true)),
+			pose(stand.merged(lunge, true)),
+			pose(stand.merged(lunge, true).merged({"hand_f": v(37, 21), "hand_b": v(37, 26)}, true)),
+			pose(relaxed.merged({"hand_f": v(33, 25), "elbow_f": v(29, 26), "aim_f": Vector2(0.9, 0.4),
+				"hand_b": v(30, 28), "elbow_b": v(25, 27), "aim_b": Vector2(0.9, 0.4)}, true)),
+		]},
+		# 施法:前手往前上方伸出去(刀尖朝上),另一隻手垂著
+		{"name": "cast", "fps": 8, "loop": false, "frames": [
+			pose(relaxed.merged({"hand_f": v(30, 19), "elbow_f": v(28, 24), "aim_f": Vector2(0.2, -1.0)}, true)),
+			pose(relaxed.merged({"hand_f": v(36, 17), "elbow_f": v(30, 21), "aim_f": Vector2(0.2, -1.0)}, true)),
+			pose(relaxed.merged({"hand_f": v(37, 16), "elbow_f": v(30, 20), "aim_f": Vector2(0.2, -1.0)}, true)),
+		]},
+		{"name": "burst", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 11), "hand_b": v(11, 18), "hand_f": v(37, 18), "elbow_b": null, "elbow_f": null}, true)),
+		]},
+		# 倒地、起身、被打飛:刀貼著身體或地面
+		_generic_with("down", [{"hand_f": v(24, 44), "aim_f": Vector2(1.0, 0.0), "hand_b": v(17, 44), "aim_b": Vector2(1.0, 0.0)}]),
+		_generic_with("getup", [{"aim_f": Vector2(0.95, 0.3), "aim_b": Vector2(-0.95, 0.3)}, {}]),
+		_generic_with("launched", [{"aim_b": Vector2(-0.5, 0.85)}]),
+	])
+	return animations
+
+
+## 成振宇(長槍)專用的動作:同名的取代通用動作,其餘的加在後面。槍一直拿在近側的手上。
+## 姿勢裡的 "aim_f" 是槍尖朝哪裡,"grip" 是手到槍尖留多長(槍在手裡前後滑);"spear_len" 見 _draw_spear。
+func _jinwoo_spear_animations() -> Array:
+	var stand := _jinwoo_stand()
+	var air := _jinwoo_air()
+	# 槍豎在身前,另一隻手垂在身側
+	var carry := {"hand_f": v(32, 25), "elbow_f": v(29, 27), "aim_f": Vector2(0.08, -1.0), "grip": 20,
+		"hand_b": v(20, 31), "elbow_b": v(21, 25)}
+	var relaxed := stand.merged(carry)
+	# 突刺:槍收到身後(起手)、整個人踏出去刺到底
+	var draw_back := {"head": v(22, 13), "neck": v(22, 19), "hip": v(23, 31), "hand_f": v(21, 25), "elbow_f": v(17, 23),
+		"aim_f": Vector2(1.0, 0.0), "grip": 16, "hand_b": v(31, 22), "elbow_b": v(27, 24)}
+	var thrust := {"head": v(28, 14), "neck": v(27, 20), "hip": v(25, 31), "foot_b": v(15, 46), "knee_b": v(19, 39),
+		"hand_f": v(37, 23), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "grip": 8, "hand_b": v(18, 26), "elbow_b": null}
+	# 壓低身體的下段突刺
+	var crouch := {"head": v(27, 17), "neck": v(26, 23), "hip": v(24, 33), "knee_f": v(30, 40), "knee_b": v(19, 40), "foot_b": v(16, 46)}
+	var thrust_low := {"head": v(30, 18), "neck": v(28, 23), "hip": v(24, 33), "foot_b": v(13, 46), "knee_b": v(18, 41),
+		"foot_f": v(31, 46), "knee_f": v(31, 40), "hand_f": v(37, 31), "elbow_f": null, "aim_f": Vector2(0.92, 0.38), "grip": 8,
+		"hand_b": v(17, 27), "elbow_b": null}
+	# 架槍:兩腳前後跨開、膝蓋微彎,雙手握槍斜斜橫在身前(槍尖朝前上方)
+	var brace := {"head": v(25, 15), "neck": v(24, 21), "hip": v(23, 33),
+		"foot_b": v(15, 46), "knee_b": v(18, 40), "foot_f": v(32, 46), "knee_f": v(30, 40),
+		"hand_f": v(30, 24), "elbow_f": v(27, 28), "aim_f": Vector2(0.55, -0.83), "grip": 17, "hand_b": v(25, 31), "elbow_b": v(21, 28)}
+	# 挑起:槍往上刺、高高舉著(槍尖上挑著東西)
+	var hoist := {"head": v(24, 12), "neck": v(24, 18), "hand_f": v(31, 14), "elbow_f": v(31, 20), "aim_f": Vector2(0.28, -0.96), "grip": 11,
+		"hand_b": v(28, 22), "elbow_b": v(26, 25)}
+	# 砸下:槍尖砸在身前的地面,整個人往前彎
+	var ground := {"head": v(30, 17), "neck": v(28, 22), "hip": v(24, 32), "foot_b": v(14, 46), "knee_b": v(18, 40),
+		"foot_f": v(31, 46), "knee_f": v(30, 40), "hand_f": v(32, 29), "elbow_f": null, "aim_f": Vector2(0.66, 0.75), "grip": 22, "spear_len": 30,
+		"hand_b": v(29, 28), "elbow_b": v(25, 28)}
+	var animations := _jinwoo_idle_walk(carry)
+	animations.append_array([
+		# 槍豎在面前擋
+		{"name": "guard", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 14), "neck": v(23, 20), "hip": v(23, 32), "hand_f": v(31, 19), "elbow_f": v(31, 25),
+				"aim_f": Vector2(0.05, -1.0), "grip": 14, "hand_b": v(30, 28), "elbow_b": v(25, 28)}, true)),
+		]},
+		# 第一段:中段突刺
+		{"name": "attack1", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(draw_back, true)),
+			pose(stand.merged(thrust, true)),
+			pose(stand.merged({"head": v(26, 13), "neck": v(25, 19), "hand_f": v(33, 24), "elbow_f": v(28, 25), "aim_f": Vector2(1.0, 0.0), "grip": 12,
+				"hand_b": v(20, 28), "elbow_b": v(21, 24)}, true)),
+		]},
+		# 第二段:往前上方的上段突刺
+		{"name": "attack2", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(draw_back, true).merged({"hand_f": v(21, 23), "elbow_f": v(17, 22), "aim_f": Vector2(0.95, -0.3)}, true)),
+			pose(stand.merged(thrust, true).merged({"head": v(28, 13), "neck": v(27, 19), "hand_f": v(36, 17), "aim_f": Vector2(0.92, -0.38), "grip": 9}, true)),
+			pose(stand.merged({"head": v(26, 13), "neck": v(25, 19), "hand_f": v(32, 21), "elbow_f": v(28, 24), "aim_f": Vector2(0.95, -0.3), "grip": 13,
+				"hand_b": v(20, 28), "elbow_b": v(21, 24)}, true)),
+		]},
+		# 第三段:蹲低的下段突刺
+		{"name": "attack3", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(crouch, true).merged({"hand_f": v(21, 28), "elbow_f": v(18, 25), "aim_f": Vector2(0.95, 0.3), "grip": 15,
+				"hand_b": v(32, 26), "elbow_b": v(28, 28)}, true)),
+			pose(stand.merged(thrust_low, true)),
+			pose(stand.merged(crouch, true).merged({"hand_f": v(33, 30), "elbow_f": v(28, 29), "aim_f": Vector2(0.95, 0.3), "grip": 12,
+				"hand_b": v(20, 30), "elbow_b": v(22, 27)}, true)),
+		]},
+		# 第四段:整把槍橫掃半圈。槍先甩到身後、槍尖朝鏡頭掃過來(那一格槍變短)、掃到正前方(第 2 格掃到)、掃過頭、收勢
+		{"name": "attack4", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged({"head": v(23, 13), "neck": v(23, 19), "hand_f": v(17, 23), "elbow_f": v(21, 25),
+				"aim_f": Vector2(-1.0, -0.2), "grip": 14, "hand_b": v(30, 23), "elbow_b": v(27, 25)}, true)),
+			pose(stand.merged({"head": v(25, 13), "neck": v(24, 19), "hand_f": v(29, 26), "elbow_f": v(26, 25),
+				"aim_f": Vector2(0.45, 0.9), "grip": 11, "spear_len": 17, "hand_b": v(22, 27), "elbow_b": v(21, 24)}, true)),
+			pose(stand.merged(thrust, true).merged({"hand_f": v(36, 23), "aim_f": Vector2(1.0, -0.05), "grip": 9, "hand_b": v(16, 24)}, true)),
+			pose(stand.merged(thrust, true).merged({"head": v(27, 13), "neck": v(26, 19), "hand_f": v(34, 19), "aim_f": Vector2(0.85, -0.52), "grip": 12,
+				"hand_b": v(17, 26)}, true)),
+			pose(stand.merged({"head": v(25, 13), "neck": v(24, 19), "hand_f": v(32, 22), "elbow_f": v(28, 25), "aim_f": Vector2(0.45, -0.9), "grip": 17,
+				"hand_b": v(20, 29), "elbow_b": v(21, 25)}, true)),
+		]},
+		# 空中攻擊:槍尖朝下舉高、往斜下方戳、戳到底(停在最後一格)
+		{"name": "air_attack", "fps": 12, "loop": false, "frames": [
+			pose(air.merged({"hand_f": v(34, 14), "elbow_f": v(31, 19), "aim_f": Vector2(0.15, 1.0), "grip": 22,
+				"hand_b": v(17, 21), "elbow_b": null}, true)),
+			pose(air.merged({"head": v(25, 12), "neck": v(25, 18), "hand_f": v(36, 25), "elbow_f": null, "aim_f": Vector2(0.3, 0.95), "grip": 20,
+				"hand_b": v(16, 19), "elbow_b": null}, true)),
+			pose(air.merged({"head": v(25, 12), "neck": v(25, 18), "hand_f": v(36, 26), "elbow_f": null, "aim_f": Vector2(0.3, 0.95), "grip": 20,
+				"hand_b": v(16, 18), "elbow_b": null}, true)),
+		]},
+		# 架槍(兩格循環)
+		{"name": "stance", "fps": 4, "loop": true, "frames": [
+			pose(brace),
+			pose(brace.merged({"head": v(25, 16), "neck": v(24, 22), "hand_f": v(30, 25), "hand_b": v(25, 32)}, true)),
+		]},
+		# 挑起:蹲低槍尖朝前上方、往上刺、舉到最高、穩住(停在最後一格)
+		{"name": "lift", "fps": 10, "loop": false, "frames": [
+			pose(stand.merged(crouch, true).merged({"head": v(26, 16), "neck": v(25, 22), "hand_f": v(31, 31), "elbow_f": v(27, 29),
+				"aim_f": Vector2(0.6, -0.8), "grip": 15, "hand_b": v(25, 33), "elbow_b": v(22, 29)}, true)),
+			pose(stand.merged({"head": v(25, 13), "neck": v(24, 19), "hand_f": v(33, 21), "elbow_f": v(30, 25), "aim_f": Vector2(0.4, -0.92), "grip": 15,
+				"hand_b": v(28, 28), "elbow_b": v(24, 27)}, true)),
+			pose(stand.merged(hoist, true).merged({"head": v(24, 11), "neck": v(24, 17), "hip": v(24, 30), "hand_f": v(31, 13)}, true)),
+			pose(stand.merged(hoist, true)),
+		]},
+		# 砸下:槍舉在頭頂、往前揮、槍尖砸到地面(第 2 格砸到)、壓住
+		{"name": "slam", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(hoist, true).merged({"aim_f": Vector2(-0.15, -1.0), "grip": 10}, true)),
+			pose(stand.merged({"head": v(27, 13), "neck": v(26, 19), "hand_f": v(35, 17), "elbow_f": null, "aim_f": Vector2(0.75, -0.66), "grip": 12,
+				"hand_b": v(30, 22), "elbow_b": v(27, 24)}, true)),
+			pose(stand.merged(ground, true)),
+			pose(stand.merged(ground, true).merged({"head": v(30, 18), "hand_f": v(32, 30)}, true)),
+		]},
+		# 招式:槍收到身後、整個人撲出去一槍刺到底
+		{"name": "special", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged(draw_back, true).merged({"head": v(22, 14), "neck": v(22, 20), "hip": v(23, 32)}, true)),
+			pose(stand.merged(thrust, true).merged({"head": v(31, 15), "neck": v(29, 21), "hip": v(25, 32), "foot_b": v(12, 46), "knee_b": v(18, 40),
+				"foot_f": v(32, 46), "knee_f": v(31, 39), "hand_f": v(38, 24), "grip": 7}, true)),
+			pose(stand.merged(thrust, true).merged({"head": v(31, 15), "neck": v(29, 21), "hip": v(25, 32), "foot_b": v(12, 46), "knee_b": v(18, 40),
+				"foot_f": v(32, 46), "knee_f": v(31, 39), "hand_f": v(38, 25), "grip": 7}, true)),
+			pose(stand.merged({"head": v(26, 13), "neck": v(25, 19), "hand_f": v(33, 24), "elbow_f": v(28, 25), "aim_f": Vector2(1.0, 0.0), "grip": 12,
+				"hand_b": v(20, 28), "elbow_b": v(21, 24)}, true)),
+		]},
+		# 施法:槍豎在身旁,另一隻手往前伸出去
+		{"name": "cast", "fps": 8, "loop": false, "frames": [
+			pose(relaxed.merged({"hand_b": v(30, 21), "elbow_b": v(26, 24)}, true)),
+			pose(relaxed.merged({"hand_b": v(38, 18), "elbow_b": null}, true)),
+			pose(relaxed.merged({"hand_b": v(39, 17), "elbow_b": null}, true)),
+		]},
+		{"name": "burst", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 11), "hand_b": v(11, 18), "hand_f": v(36, 19), "elbow_b": null, "elbow_f": null,
+				"aim_f": Vector2(0.12, -1.0), "grip": 16}, true)),
+		]},
+		# 倒地:槍橫在身上
+		_generic_with("down", [{"hand_f": v(24, 44), "aim_f": Vector2(1.0, 0.0), "grip": 20, "spear_len": 28}]),
+	])
+	return animations
+
+
+## 成振宇(雙槍)專用的動作:同名的取代通用動作,其餘的加在後面。兩把槍一直拿在手上,槍口順著前臂的方向;
+## 姿勢裡的 "aim_f" / "aim_b" 是那把槍另外指定的方向,"flash_f" / "flash_b" 是那把槍正在開火(槍口有火光)。
+func _jinwoo_gun_animations() -> Array:
+	var stand := _jinwoo_stand()
+	var air := _jinwoo_air()
+	# 雙手垂在身側,槍口朝下
+	var down_f := {"hand_f": v(30, 30), "elbow_f": v(28, 25), "aim_f": Vector2(0.6, 0.8)}
+	var down_b := {"hand_b": v(19, 30), "elbow_b": v(21, 25), "aim_b": Vector2(-0.2, 1.0)}
+	var relaxed := stand.merged(down_f).merged(down_b)
+	# 前手的槍平舉開火、後座力把槍口往上頂的那一格
+	var aim := {"head": v(26, 12), "neck": v(25, 18), "hand_f": v(34, 20), "elbow_f": null, "aim_f": Vector2(1.0, 0.0)}
+	var kick_up := {"head": v(25, 12), "neck": v(24, 18), "hand_f": v(33, 18), "elbow_f": v(29, 22), "aim_f": Vector2(0.9, -0.45)}
+	# 後手的槍平舉開火;前手的槍收在胸前
+	var aim_b := {"head": v(27, 13), "neck": v(26, 19), "hip": v(25, 31), "hand_b": v(34, 23), "elbow_b": null, "aim_b": Vector2(1.0, 0.0),
+		"hand_f": v(27, 26), "elbow_f": v(23, 27), "aim_f": Vector2(0.85, -0.5)}
+	# 跳在半空中、身體往後仰,兩把槍朝斜下方
+	var lean := air.merged({"head": v(21, 12), "neck": v(21, 18), "hip": v(23, 29), "foot_b": v(16, 39), "knee_b": v(17, 33), "foot_f": v(24, 41), "knee_f": v(27, 35),
+		"hand_f": v(31, 30), "elbow_f": null, "aim_f": Vector2(0.66, 0.75), "hand_b": v(34, 24), "elbow_b": null, "aim_b": Vector2(0.8, 0.6)}, true)
+	# 轉身:手收在身前,槍口朝下
+	var tucked := {"hand_f": v(28, 27), "elbow_f": v(30, 24), "aim_f": Vector2(0.3, 1.0), "hand_b": v(20, 27), "elbow_b": v(18, 24), "aim_b": Vector2(-0.3, 1.0)}
+	# 往後跳在半空中:雙腳縮起來,雙手張開
+	var hop := {"head": v(24, 10), "neck": v(24, 16), "hip": v(24, 27), "foot_b": v(19, 39), "knee_b": v(18, 33), "foot_f": v(28, 40), "knee_f": v(30, 34)}
+	# 落地:兩腳跨開壓低,前手的槍指向前方
+	var landed := {"head": v(25, 14), "neck": v(24, 20), "hip": v(23, 32), "foot_b": v(16, 46), "knee_b": v(19, 40), "knee_f": v(29, 40),
+		"hand_f": v(34, 21), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "hand_b": v(18, 28), "elbow_b": v(19, 24), "aim_b": Vector2(-0.3, 1.0)}
+	var animations := _jinwoo_idle_walk(down_f.merged(down_b))
+	animations.append_array([
+		# 兩把槍交叉舉在面前擋
+		{"name": "guard", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 14), "neck": v(23, 20), "hip": v(23, 32),
+				"hand_f": v(32, 18), "elbow_f": v(31, 25), "aim_f": Vector2(-0.3, -0.95),
+				"hand_b": v(29, 21), "elbow_b": v(27, 26), "aim_b": Vector2(0.45, -0.9)}, true)),
+		]},
+		# 第一段:前手的槍往前開火(第 0 格開火)、後座力、放平
+		{"name": "attack1", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged(aim, true).merged({"flash_f": true})),
+			pose(relaxed.merged(kick_up, true)),
+			pose(relaxed.merged(aim, true)),
+		]},
+		# 第二段:後手的槍往前開火(第 0 格開火)、後座力、放平
+		{"name": "attack2", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged(aim_b, true).merged({"flash_b": true})),
+			pose(relaxed.merged(aim_b, true).merged({"head": v(26, 13), "neck": v(25, 19), "hand_b": v(33, 21), "elbow_b": v(29, 24), "aim_b": Vector2(0.9, -0.45)}, true)),
+			pose(relaxed.merged(aim_b, true)),
+		]},
+		# 第三段:一邊轉身一邊往後跳,落地時前手的槍指向前方開火(第 3 格開火),最後一格槍口指著前方
+		{"name": "attack3", "fps": 12, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 15), "neck": v(24, 21), "hip": v(24, 33), "knee_f": v(29, 40), "knee_b": v(20, 40), "back_head": true}, true).merged(tucked)),
+			pose(hop.merged({"hand_f": v(35, 21), "elbow_f": null, "hand_b": v(13, 22), "elbow_b": null, "mirror": true})),
+			pose(hop.merged({"head": v(24, 11), "neck": v(24, 17), "hip": v(24, 28), "foot_b": v(20, 42), "knee_b": v(19, 36),
+				"foot_f": v(28, 43), "knee_f": v(30, 37), "back_head": true}, true).merged(tucked)),
+			pose(stand.merged(landed, true).merged({"flash_f": true})),
+			pose(stand.merged(landed, true).merged({"head": v(25, 13), "neck": v(24, 19), "hip": v(23, 31), "hand_f": v(34, 20)}, true)),
+		]},
+		# 第四段(空中,三格循環):兩把槍朝斜下方輪流開火
+		{"name": "attack4", "fps": 12, "loop": true, "frames": [
+			pose(lean.merged({"flash_f": true})),
+			pose(lean.merged({"hand_f": v(30, 28), "flash_b": true}, true)),
+			pose(lean.merged({"hand_b": v(33, 22)}, true)),
+		]},
+		# 空中攻擊:在半空中前手的槍往前開火(第 0 格開火)、後座力、放平(停在最後一格)
+		{"name": "air_attack", "fps": 12, "loop": false, "frames": [
+			pose(air.merged({"hand_f": v(34, 19), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "flash_f": true,
+				"hand_b": v(19, 26), "elbow_b": v(18, 22), "aim_b": Vector2(-0.3, 1.0)}, true)),
+			pose(air.merged({"hand_f": v(33, 17), "elbow_f": v(29, 21), "aim_f": Vector2(0.9, -0.45),
+				"hand_b": v(19, 26), "elbow_b": v(18, 22), "aim_b": Vector2(-0.3, 1.0)}, true)),
+			pose(air.merged({"hand_f": v(34, 19), "elbow_f": null, "aim_f": Vector2(1.0, 0.0),
+				"hand_b": v(19, 26), "elbow_b": v(18, 22), "aim_b": Vector2(-0.3, 1.0)}, true)),
+		]},
+		# 招式:雙槍收在胸前、一起平舉開火(第 1 格開火)、後座力、放下
+		{"name": "special", "fps": 12, "loop": false, "frames": [
+			pose(relaxed.merged({"hand_f": v(29, 22), "elbow_f": v(27, 27), "aim_f": Vector2(0.3, -0.95),
+				"hand_b": v(26, 23), "elbow_b": v(22, 27), "aim_b": Vector2(0.3, -0.95)}, true)),
+			pose(relaxed.merged({"head": v(27, 13), "neck": v(26, 19), "hip": v(25, 31), "foot_b": v(17, 46), "knee_b": v(20, 39),
+				"hand_f": v(34, 20), "elbow_f": null, "aim_f": Vector2(1.0, 0.0), "flash_f": true,
+				"hand_b": v(33, 26), "elbow_b": null, "aim_b": Vector2(1.0, 0.0), "flash_b": true}, true)),
+			pose(relaxed.merged({"head": v(26, 13), "neck": v(25, 19), "foot_b": v(17, 46), "knee_b": v(20, 39),
+				"hand_f": v(33, 18), "elbow_f": v(29, 22), "aim_f": Vector2(0.9, -0.45),
+				"hand_b": v(32, 24), "elbow_b": v(28, 26), "aim_b": Vector2(0.9, -0.45)}, true)),
+			pose(relaxed.merged({"hand_f": v(33, 24), "elbow_f": v(28, 25), "aim_f": Vector2(0.95, 0.3),
+				"hand_b": v(30, 27), "elbow_b": v(25, 27), "aim_b": Vector2(0.95, 0.3)}, true)),
+		]},
+		# 施法:前手往前上方伸出去(槍口朝上),另一隻手垂著
+		{"name": "cast", "fps": 8, "loop": false, "frames": [
+			pose(relaxed.merged({"hand_f": v(30, 19), "elbow_f": v(28, 24), "aim_f": Vector2(0.3, -0.95)}, true)),
+			pose(relaxed.merged({"hand_f": v(36, 17), "elbow_f": v(30, 21), "aim_f": Vector2(0.3, -0.95)}, true)),
+			pose(relaxed.merged({"hand_f": v(37, 16), "elbow_f": v(30, 20), "aim_f": Vector2(0.3, -0.95)}, true)),
+		]},
+		{"name": "burst", "fps": 8, "loop": false, "frames": [
+			pose(stand.merged({"head": v(24, 11), "hand_b": v(11, 18), "hand_f": v(37, 18), "elbow_b": null, "elbow_f": null}, true)),
+		]},
+		# 倒地、起身:槍貼著身體或地面
+		_generic_with("down", [{"hand_f": v(24, 43), "aim_f": Vector2(1.0, 0.0), "hand_b": v(17, 43), "aim_b": Vector2(1.0, 0.0)}]),
+		_generic_with("getup", [{"aim_f": Vector2(0.95, 0.3), "hand_b": v(20, 39), "aim_b": Vector2(0.9, 0.45)}, {}]),
+	])
+	return animations
+
+
 ## 壓低身體、雙手垂在身前的站姿(尾獸爆走):把通用的站立與走路換成這個上半身,腳的動作照舊。
 func _hunch(animations: Array) -> void:
 	var upper := {"head": v(29, 17), "neck": v(27, 22), "hip": v(23, 32),
@@ -1199,6 +1620,9 @@ func _animations_for(style: Dictionary) -> Array:
 		"geto": extras = _geto_animations()
 		"geto_young": extras = _geto_young_animations()
 		"frieren": extras = _frieren_animations()
+		"jinwoo": extras = _jinwoo_animations()
+		"jinwoo_spear": extras = _jinwoo_spear_animations()
+		"jinwoo_gun": extras = _jinwoo_gun_animations()
 	for extra: Dictionary in extras:
 		var replaced := false
 		for index in animations.size():
@@ -1227,6 +1651,8 @@ func _generate(style: Dictionary) -> void:
 		for column in animation.frames.size():
 			_origin = Vector2i(column * CELL.x, row * CELL.y)
 			_draw_figure(animation.frames[column])
+			if animation.frames[column].get("mirror", false):
+				_mirror_cell()  # 整格左右翻過來:轉身面向後面的那一格
 			_draw_outline()
 			if style.has("cloak"):
 				# 查克拉外衣:頭上兩隻狐耳,整個人外面再包一圈紅色與一圈半透明的橘色
@@ -1318,6 +1744,7 @@ func _draw_figure(p: Dictionary) -> void:
 	if _style.get("chest", false):
 		_draw_chest(p)
 		return
+	_pose = p
 	var shoulder: Vector2i = p.neck + Vector2i(0, 2)
 	var sleeve: Color = _style.sleeve
 	var pants: Color = _style.pants
@@ -1343,11 +1770,13 @@ func _draw_figure(p: Dictionary) -> void:
 	var top: Color = _style.top
 	if _style.has("coat_hem"):
 		_draw_coat_tail(shoulder, p.hip, top, _style.coat_hem)
+	if _style.has("long_coat"):
+		_draw_long_coat_tail(shoulder, p.hip, top, _style.long_coat)
 	var sheathed: bool = _style.get("sheathed", false)
 	var blade_in_hand: bool = _style.get("sword", false) and p.get("blade", not (sheathed or _style.get("holstered", false)))
-	if _style.get("sword", false) and p.get("blade_b", false):
+	if _style.get("sword", false) and p.get("blade_b", _style.get("dual", false)):
 		# 遠側的手也拿著一把(先畫,會被身體擋住一部分)
-		_draw_sword(p.get("elbow_b", shoulder), p.hand_b)
+		_draw_sword(p.get("elbow_b", shoulder), p.hand_b, "b")
 		_fill(p.hand_b + Vector2i(-1, -1), Vector2i(3, 3), _skin().darkened(1.0 - BACK_SHADE))
 	if sheathed:
 		_draw_scabbard(shoulder, p.hip, not blade_in_hand)
@@ -1405,6 +1834,11 @@ func _draw_figure(p: Dictionary) -> void:
 	if _style.get("collar", false):
 		# 制服的高領,遮住脖子的下半截
 		_fill(p.neck + Vector2i(-2, 0), Vector2i(5, 1), top.lightened(0.12))
+	if _style.has("long_coat"):
+		# 大衣立起來的高領:包住後頸與脖子兩側,只在正面露出一點脖子;領口一點紫色的滾邊
+		_fill(p.neck + Vector2i(-3, -1), Vector2i(4, 2), top.lightened(0.1))
+		_fill(p.neck + Vector2i(-2, 1), Vector2i(5, 1), top.lightened(0.1))
+		_plot(p.neck + Vector2i(1, 0), _style.long_coat)
 	_unmasked = p.get("unmasked", false)
 	if _unmasked and _style.blindfold:
 		# 拉下來的眼罩掛在脖子上
@@ -1424,6 +1858,8 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_line(knot, knot + Vector2i((back * 2.0 + down * 8.0).round()), cloth, 1)
 		_draw_line(knot + Vector2i((back * 1.0).round()), knot + Vector2i((back * 6.0 + down * 3.0).round()), cloth, 1)
 	_draw_head(p.head)
+	if p.get("back_head", false):
+		_draw_back_of_head(p.head)
 	if _style.get("twin_tails", false):
 		# 雙馬尾:從頭頂後側一路垂到腰,方向跟著軀幹(倒地時跟著攤開);髮根在頭頂鼓起一小團。
 		# 另一側的馬尾只從後面露出一道比較暗的邊
@@ -1468,6 +1904,8 @@ func _draw_figure(p: Dictionary) -> void:
 		_draw_robe(p, _style.robe)
 	if _style.has("skirt"):
 		_draw_skirt(p, _style.skirt, _style.get("trim", (_style.skirt as Color).darkened(0.3)))
+	if _style.has("long_coat"):
+		_draw_long_coat(p, _style.top, _style.long_coat)
 	_draw_limb(shoulder, p.get("elbow_f"), p.hand_f, sleeve, 3)
 	# 近側手臂下緣的陰影
 	_draw_limb(shoulder + Vector2i(0, 1), _below(p.get("elbow_f")), p.hand_f + Vector2i(0, 1), sleeve.darkened(0.22), 1)
@@ -1596,6 +2034,155 @@ func _draw_coat_tail(shoulder: Vector2i, hip: Vector2i, coat: Color, hem: Color)
 	_plot(hem_from + Vector2i((-along * 1.0 + behind * 1.0).round()), hem)
 
 
+## 長大衣垂在身後的那一片下襬:從腰往下、往後飄到膝蓋的高度,尾端一道滾邊。方向跟著軀幹走(和長袍一樣)。
+func _draw_long_coat_tail(shoulder: Vector2i, hip: Vector2i, coat: Color, lining: Color) -> void:
+	var along := Vector2(hip - shoulder)
+	if along.length() < 0.5:
+		along = Vector2.DOWN
+	along = along.normalized()
+	var behind := Vector2(-along.y, along.x)  # 站著的時候是往背後(左)
+	var from := hip + Vector2i((behind * 2.0).round())
+	var to := hip + Vector2i((along * 9.0 + behind * 5.0).round())
+	_draw_line(from, to, coat.darkened(0.18), 3)
+	_draw_line(to + Vector2i((along * 2.0 - behind * 1.0).round()), to + Vector2i((along * 2.0 + behind * 1.0).round()), lining.darkened(0.3), 1)
+
+
+## 長大衣蓋在腿上的兩片下襬:從腰蓋到兩邊的膝蓋上緣(踢腿時跟著腿掀起來),底下露出褲管與靴子;下緣一道滾邊。
+func _draw_long_coat(p: Dictionary, coat: Color, lining: Color) -> void:
+	for side: String in ["b", "f"]:
+		var foot: Vector2i = p["foot_" + side]
+		var knee: Variant = p.get("knee_" + side)
+		var thigh: Vector2i = knee if knee != null else Vector2i(((Vector2(p.hip) + Vector2(foot)) / 2.0).round())
+		var end := Vector2i(Vector2(p.hip).lerp(Vector2(thigh), 0.8).round())
+		var shade := 0.3 if side == "b" else 0.0
+		_draw_line(p.hip, end, coat.darkened(shade), 5)
+		var down := Vector2(end - p.hip)
+		down = down.normalized() if down.length() > 0.5 else Vector2.DOWN
+		var across := Vector2(-down.y, down.x)
+		_draw_line(end + Vector2i((down * 2.0 - across * 2.0).round()), end + Vector2i((down * 2.0 + across * 2.0).round()), lining.darkened(shade), 1)
+	# 腰帶的位置補回大衣的顏色,正面留一條敞開的縫
+	_fill(p.hip + Vector2i(-3, -2), Vector2i(4, 3), coat)
+	_fill(p.hip + Vector2i(2, -2), Vector2i(2, 3), coat)
+
+
+## 後腦勺:轉身背對鏡頭的那一格,把臉整個蓋成頭髮。
+func _draw_back_of_head(center: Vector2i) -> void:
+	var hair: Color = _style.hair
+	for y in range(-4, 5):
+		for x in range(-4, 5):
+			if absi(x) == 4 and absi(y) == 4:
+				continue
+			_plot(center + Vector2i(x, y), hair)
+	_fill(center + Vector2i(-1, -3), Vector2i(2, 1), hair.lightened(0.14))
+	for point: Vector2i in [Vector2i(-3, 5), Vector2i(0, 5), Vector2i(2, 5)]:
+		_plot(center + point, hair)
+
+
+## 把目前這一格左右翻過來。
+func _mirror_cell() -> void:
+	for y in CELL.y:
+		for x in CELL.x / 2:
+			var left := _origin + Vector2i(x, y)
+			var right := _origin + Vector2i(CELL.x - 1 - x, y)
+			var kept := _image.get_pixelv(left)
+			_image.set_pixelv(left, _image.get_pixelv(right))
+			_image.set_pixelv(right, kept)
+
+
+## 從 from 朝 direction 還能走多遠才會碰到格子的邊(留一個像素給外框)。
+func _room(from: Vector2i, direction: Vector2) -> float:
+	var limit := 99.0
+	if direction.x > 0.001:
+		limit = minf(limit, (float(CELL.x) - 3.0 - from.x) / direction.x)
+	elif direction.x < -0.001:
+		limit = minf(limit, (2.0 - from.x) / direction.x)
+	if direction.y > 0.001:
+		limit = minf(limit, (float(CELL.y) - 3.0 - from.y) / direction.y)
+	elif direction.y < -0.001:
+		limit = minf(limit, (2.0 - from.y) / direction.y)
+	return maxf(limit, 0.0)
+
+
+## 兩個像素寬的一條:中線是 color,朝 side_toward 那一側的另一排是 edge。
+func _draw_band(from: Vector2, to: Vector2, color: Color, edge: Color, side_toward: Vector2) -> void:
+	var offset := Vector2i(signi(roundi(side_toward.x)), 0) if absf(side_toward.x) > absf(side_toward.y) else Vector2i(0, signi(roundi(side_toward.y)))
+	var steps := maxi(absi(roundi(to.x - from.x)), absi(roundi(to.y - from.y)))
+	for i in steps + 1:
+		var point := Vector2i(from.lerp(to, float(i) / maxf(steps, 1)).round())
+		_plot(point + offset, edge)
+		_plot(point, color)
+
+
+## 成振宇的短刀:深色的刀身,刀刃那一側一道紫光,刀尖最亮;握把處一小段護手。
+func _draw_dagger(hand: Vector2i, direction: Vector2, which: String) -> void:
+	var steel: Color = _style.get("blade_color", Color(0.27, 0.23, 0.44))
+	var glint: Color = _style.get("guard_color", Color(0.76, 0.64, 1.0))
+	if which == "b":
+		steel = steel.darkened(0.15)
+		glint = glint.darkened(0.15)
+	var length := float(_style.get("blade_length", 8))
+	var edge := Vector2(-direction.y, direction.x)
+	var tip := Vector2(hand) + direction * length
+	_draw_band(Vector2(hand), tip - direction, steel, glint, edge)
+	_plot(Vector2i(tip.round()), glint.lightened(0.45))
+	var guard := Vector2i((edge * 2.0).round())
+	_draw_line(hand - guard, hand + guard, steel.lightened(0.12), 1)
+
+
+## 成振宇的長槍:握在手上的位置往槍尖方向留 "grip" 個像素(姿勢沒寫就握在中段偏後),其餘的在手後面。
+## 槍會自己前後滑,整把都留在格子裡;"spear_len" 可以讓某一格的槍變短(槍尖朝鏡頭掃過來的那一瞬間)。
+## 沒有指定方向的姿勢(被打、跳躍這些通用動作)槍就順著軀幹豎著拿、稍微往前傾。
+func _draw_spear(hand: Vector2i, direction: Vector2, aimed: bool) -> void:
+	if not aimed:
+		var up := Vector2((_pose.neck as Vector2i) + Vector2i(0, 2) - (_pose.hip as Vector2i))
+		up = up.normalized() if up.length() > 0.5 else Vector2.UP
+		direction = (up + Vector2(-up.y, up.x) * 0.16).normalized()
+	var shaft: Color = _style.get("blade_color", Color(0.4, 0.36, 0.58))
+	var glint: Color = _style.get("guard_color", Color(0.76, 0.64, 1.0))
+	var total := float(_pose.get("spear_len", _style.get("blade_length", 32)))
+	var fore_room := _room(hand, direction)
+	var aft_room := _room(hand, -direction)
+	var fore := minf(float(_pose.get("grip", total * 0.56)), fore_room)
+	var aft := minf(total - fore, aft_room)
+	fore = minf(total - aft, fore_room)
+	var tip := Vector2(hand) + direction * fore
+	var butt := Vector2(hand) - direction * aft
+	var head_from := tip - direction * minf(7.0, fore + aft)
+	_draw_line(Vector2i(butt.round()), Vector2i(head_from.round()), shaft, 1)
+	_plot(Vector2i(butt.round()), shaft.lightened(0.3))
+	# 槍頭:根部寬、往槍尖收窄,中間一道紫光;根部一圈亮色的箍
+	var blade := shaft.darkened(0.25)
+	_draw_line(Vector2i((head_from + direction).round()), Vector2i((tip - direction * 2.0).round()), blade, 3)
+	_draw_line(Vector2i((head_from + direction).round()), Vector2i(tip.round()), glint, 1)
+	_plot(Vector2i(tip.round()), glint.lightened(0.5))
+	_plot(Vector2i(head_from.round()), glint.darkened(0.2))
+
+
+## 成振宇的手槍:槍身架在拳頭上緣、順著瞄準的方向伸出去(上緣一道反光),握把從手掌底下露出一截,扳機護弓在拳頭前面。
+## 姿勢裡寫了 "flash_f" / "flash_b" 的那一格,那把槍的槍口多畫一團開火的火光。
+func _draw_pistol(hand: Vector2i, direction: Vector2, which: String) -> void:
+	var metal: Color = _style.get("blade_color", Color(0.33, 0.34, 0.45))
+	var shine: Color = _style.get("guard_color", Color(0.72, 0.74, 0.88))
+	if which == "b":
+		metal = metal.darkened(0.15)
+		shine = shine.darkened(0.2)
+	var below := Vector2(-direction.y, direction.x)  # 槍口朝右的時候是往下
+	var at := Vector2(hand)
+	var muzzle := at + direction * 7.0 - below
+	_draw_band(at - direction - below, muzzle, metal, shine, -below)
+	_plot(Vector2i(muzzle.round()), metal.darkened(0.3))
+	for part: Vector2 in [direction * 2.0, direction * 2.0 + below, below * 2.0, below * 2.0 - direction, below * 3.0 - direction]:
+		_plot(Vector2i((at + part).round()), metal.darkened(0.2))
+	if _pose.get("flash_" + which, false):
+		# 十字形的火光:中心最亮
+		var fire := Color(1.0, 0.8, 0.32)
+		var burst := Vector2i((muzzle + direction * 3.0).round())
+		for spark: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+			_plot(burst + spark, fire)
+		_plot(burst, Color(1.0, 0.97, 0.8))
+		_plot(Vector2i((muzzle + direction * 2.0).round()), Color(1.0, 0.97, 0.8))
+
+
 ## 關節往下一個像素的位置;沒有這個關節(手臂打直)就回傳 null。
 func _below(joint: Variant) -> Variant:
 	if joint == null:
@@ -1604,11 +2191,26 @@ func _below(joint: Variant) -> Variant:
 
 
 ## 刀:從近側的手沿著前臂方向往外延伸。
-func _draw_sword(arm_from: Vector2i, hand: Vector2i) -> void:
+## which 是哪一隻手("f" 近側、"b" 遠側)。姿勢裡寫了 "aim_f" / "aim_b"(Vector2)的那一格,
+## 那隻手的武器改朝指定的方向,不跟著前臂走。
+func _draw_sword(arm_from: Vector2i, hand: Vector2i, which: String = "f") -> void:
 	var direction := Vector2(hand - arm_from)
 	if direction.length() < 0.5:
 		direction = Vector2.RIGHT
 	direction = direction.normalized()
+	var aim: Variant = _pose.get("aim_" + which)
+	if aim != null:
+		direction = (aim as Vector2).normalized()
+	match _style.get("weapon", ""):
+		"daggers":
+			_draw_dagger(hand, direction, which)
+			return
+		"spear":
+			_draw_spear(hand, direction, aim != null)
+			return
+		"pistols":
+			_draw_pistol(hand, direction, which)
+			return
 	if _style.get("wand", false):
 		# 法杖:長長的杖身握在中段偏下;頂端一彎金色的月牙,開口朝前,中間托著一顆紅寶石
 		var shaft: Color = _style.get("blade_color", Color(0.66, 0.2, 0.22))
@@ -1668,6 +2270,11 @@ func _draw_head(center: Vector2i) -> void:
 		_plot(center + Vector2i(-3, -8), hair)
 		_plot(center + Vector2i(1, -8), hair)
 		_fill(center + Vector2i(-6, -5), Vector2i(2, 3), hair)
+	if _style.get("shaggy", false):
+		# 亂翹的短髮:頭頂兩撮比較高的、後頸幾根往外翹,耳前一綹垂到臉頰
+		for point: Vector2i in [Vector2i(-2, -6), Vector2i(-2, -7), Vector2i(2, -6), Vector2i(2, -7), Vector2i(4, -5),
+				Vector2i(-6, -3), Vector2i(-6, -1), Vector2i(-5, 3), Vector2i(-2, -1), Vector2i(-2, 0), Vector2i(-2, 1)]:
+			_plot(center + point, hair)
 	if _style.get("back_hair", false):
 		# 後腦往後、往上翹的頭髮
 		for point: Vector2i in [Vector2i(-6, -4), Vector2i(-7, -5), Vector2i(-6, -2), Vector2i(-7, -3), Vector2i(-8, -6),
@@ -1698,6 +2305,13 @@ func _draw_head(center: Vector2i) -> void:
 		_fill(center + Vector2i(2, -1), Vector2i(2, 2), eye)
 		_plot(center + Vector2i(3, -1), eye.lightened(0.6))
 		_fill(center + Vector2i(1, -2), Vector2i(3, 1), Color(0.16, 0.18, 0.26))
+		if _style.has("eye_glow"):
+			# 發光的眼睛:眼角往後拖出一小道光
+			var glow: Color = _style.eye_glow
+			_fill(center + Vector2i(1, -2), Vector2i(3, 1), hair)  # 眉毛藏在瀏海底下
+			_plot(center + Vector2i(1, -1), glow)
+			_plot(center + Vector2i(0, -2), glow.darkened(0.25))
+			_plot(center + Vector2i(3, -1), glow.lightened(0.6))
 	else:
 		_plot(center + Vector2i(2, 0), Color(0.3, 0.05, 0.08))
 		_plot(center + Vector2i(3, 0), Color(0.3, 0.05, 0.08))

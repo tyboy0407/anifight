@@ -72,6 +72,8 @@ var _flash: ColorRect               # 破壁換場景時蓋住整個畫面的白
 var _shake_time := 0.0
 var _shake_strength := 0.0
 var _cpu: CpuController
+var _freezer: Fighter               # 正在讓全場暫停的角色(成振宇的升級系統);沒有人暫停就是 null
+var _freeze_ending := false         # 暫停剛結束:這一格還停著,下一格才恢復(確定卡牌的那一下按鍵才不會變成出招)
 var _touch: TouchControls  # 只有觸控模式才會建立
 # 連線對戰(_net 是 null 就是單機)
 var _net: NetSession
@@ -223,8 +225,8 @@ func _process(delta: float) -> void:
 			_net_label_clock = 0.5
 			_hud.set_p2_mode("連線對戰  %s" % _net.describe())
 		return
-	if not _round_active or _break.active():
-		return  # 破壁與追擊的演出期間,倒數先停著
+	if not _round_active or _break.active() or _freezer != null:
+		return  # 破壁與追擊的演出、全場暫停期間,倒數先停著
 	_time_left -= delta
 	_hud.set_time(_time_left)
 	if _time_left <= 0.0:
@@ -249,7 +251,7 @@ func _tick_shake(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if _net != null:
 		_net_frame(delta)
-	else:
+	elif not _tick_freeze(delta):
 		_tick_break(delta)
 		_tick_intro(delta)
 	if _break.camera_locked():
@@ -315,9 +317,12 @@ func _skill_hint(player_index: int, keys_of: int = -1) -> String:
 	var skills: Array = info.skills
 	var first_set := (player_index if keys_of < 0 else keys_of) == 0
 	var keys: Array = ["U", "I", "O"] if first_set else ["Num4", "Num5", "Num6"]
-	return "%s %s:%s %s  %s %s  %s %s" % [
+	var hint := "%s %s:%s %s  %s %s  %s %s" % [
 		"你" if keys_of >= 0 else "P%d" % (player_index + 1),
 		info.name, keys[0], skills[0], keys[1], skills[1], keys[2], skills[2]]
+	if info.has("swap"):
+		hint += "  %s %s" % ["Y" if first_set else "Num7", info.swap]
+	return hint
 
 
 ## 故事模式的招式按鍵提示:只列出已經領悟的招式。
@@ -554,6 +559,12 @@ func _net_frame(delta: float) -> void:
 
 ## 模擬一格:雙方角色各跑一格,再處理倒數、回合交替與再戰一場。兩邊的遊戲在同一格做同樣的事。
 func _sim_tick(delta: float, pressed: int) -> void:
+	if _tick_freeze(delta):
+		# 全場暫停:這一格誰都不動、倒數不走,只有正在選卡牌的人的按鍵有用
+		if _net_tick % NET_CHECK_EVERY == 0:
+			_net_check()
+		_net_tick += 1
+		return
 	for fighter in _fighters:
 		fighter._physics_process(delta)
 	_tick_break(delta)
@@ -573,6 +584,35 @@ func _sim_tick(delta: float, pressed: int) -> void:
 	if _net_tick % NET_CHECK_EVERY == 0:
 		_net_check()
 	_net_tick += 1
+
+
+## 全場暫停(成振宇的升級系統):有角色把 world_freeze 設成 true 的期間,雙方都停在原地
+## (招式、飛行道具、召喚物都是角色自己推進的,所以一起停)、倒數不走,每一格只呼叫那個角色的 freeze_tick()。
+## 回傳這一格是不是暫停中。單機時直接把角色的物理影格關掉;連線對戰本來就是 _sim_tick 在推進,不叫它就是停。
+func _tick_freeze(delta: float) -> bool:
+	if _freezer == null:
+		for fighter in _fighters:
+			if fighter.world_freeze:
+				_freezer = fighter
+				break
+		if _freezer == null:
+			return false
+		_freeze_ending = false
+		for fighter in _fighters:
+			fighter.freeze_visual(true)
+			if _net == null:
+				fighter.set_physics_process(false)
+	if _freeze_ending or not is_instance_valid(_freezer):
+		for fighter in _fighters:
+			fighter.freeze_visual(false)
+			if _net == null:
+				fighter.set_physics_process(true)
+		_freezer = null
+		return false
+	if _freezer.world_freeze:
+		_freezer.freeze_tick(delta)
+	_freeze_ending = not _freezer.world_freeze
+	return true
 
 
 ## 這台裝置上的人現在按著哪些鍵(每個動作一個位元,順序見 GameState.NET_ACTIONS)。

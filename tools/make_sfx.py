@@ -537,6 +537,35 @@ def snake_cage(v: int) -> np.ndarray:
     low = lowpass(noise(dur), 420) * 0.35
     return finish(mix(rustle, low) * swell(dur, 0.12, 0.35), 0.36, 0.05)
 
+# ---------- 我獨自升級系列 ----------
+
+def gunshot(v: int) -> np.ndarray:
+    # 手槍:很短的爆裂聲加一點低頻,尾巴帶著金屬的回音
+    dur = [0.16, 0.18][v]
+    x = t(dur) / dur
+    crack = highpass(lowpass(noise(dur), 9000 - 6500 * x), 900) * decay(dur, [34, 30][v])
+    body = thump([190, 170][v], 70, 0.09, 30) * 0.8
+    ring = osc([2500, 2250][v], dur) * decay(dur, 40) * 0.12
+    return finish(drive(mix(crack, body, ring), 2.2), 0.42)
+
+
+def stealth(v: int) -> np.ndarray:
+    # 隱身:往下沉、越來越悶的氣流聲,人像是被吸進影子裡
+    dur = 0.36
+    x = t(dur) / dur
+    air = lowpass(noise(dur), 5200 * (1 - x) ** 2 + 300) * swell(dur, 0.03, 0.25)
+    hum = osc(glide(520, 110, dur), dur) * (1 - x) ** 1.4 * 0.5
+    return finish(mix(air, hum), 0.36, 0.05)
+
+
+def level_up(v: int) -> np.ndarray:
+    # 升級系統:清亮的電子提示音往上爬三個音,最後一個音拉長
+    chime = notes([784, 988, 1319], 0.085, 0.16, "tri", 10.0)
+    last = at((osc(1568, 0.5) + osc(2349, 0.5) * 0.35) * decay(0.5, 6.5), 0.26)
+    shimmer = at(highpass(noise(0.4), 5000) * decay(0.4, 9) * 0.12, 0.26)
+    return finish(mix(chime, last, shimmer), 0.42, 0.06)
+
+
 
 # 音效名稱 -> (產生函式, 變化版數量)。和 scripts/sfx.gd 的 SOUNDS 對應。
 SOUNDS = {
@@ -554,6 +583,7 @@ SOUNDS = {
     "kunai": (kunai, 2), "rasengan": (rasengan, 1), "rasengan_burst": (rasengan_burst, 1), "mark": (mark, 1),
     "poof": (poof, 1), "chidori": (chidori, 1), "thunder": (thunder, 1), "fireball": (fireball, 1),
     "kirin_charge": (kirin_charge, 1), "kirin": (kirin, 1), "snake_bite": (snake_bite, 1), "snake_cage": (snake_cage, 1),
+    "gunshot": (gunshot, 2), "stealth": (stealth, 1), "level_up": (level_up, 1),
 }
 
 

@@ -35,6 +35,8 @@ const SOUNDS := {
 	# 火影忍者系列
 	"kunai": 2, "rasengan": 1, "rasengan_burst": 1, "mark": 1, "poof": 1,
 	"chidori": 1, "thunder": 1, "fireball": 1, "kirin_charge": 1, "kirin": 1, "snake_bite": 1, "snake_cage": 1,
+	# 我獨自升級系列
+	"gunshot": 2, "stealth": 1, "level_up": 1,
 }
 
 static var muted := false
