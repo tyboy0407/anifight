@@ -12,13 +12,15 @@ extends Fighter
 ## 「武器連擊」
 ##   地面的普通攻擊打到一半(有沒有打中都可以)按切換鍵:不是單純換武器,而是邊換邊出一招。之後切換的冷卻是 10 秒。
 ##   雙匕首 → 長槍:向前衝刺,衝到一半換成長槍刺中對手、挑過頭頂砸在自己身後的地上,對手陷進地面 1 秒動彈不得。
-##   長槍 → 雙槍:  長槍由下往上把對手挑到空中,換成雙槍對著空中的他連開五槍(最後一槍擊落)。
-##   雙槍 → 雙匕首:照搖桿的方向短距離瞬移(沒推就是往前),換成雙匕首斬擊身邊一圈,被斬到的人會浮在半空一下子。
+##   長槍 → 雙槍:  長槍由下往上把對手挑到空中,換成雙槍對著空中的他連開五槍。五槍在連段衰減上只算一下,
+##                 子彈一路把人壓回低空,打完他還浮在槍口前面,可以接著用雙槍追打。
+##   雙槍 → 雙匕首:瞬移到對手身邊(最遠 420;推著搖桿就照搖桿的方向短距離瞬移),換成雙匕首斬擊身邊一圈,
+##                 被斬到的人會浮在半空一下子。
 ## 招式一(skill,1 格)「隱身」
 ##   3 秒內對手看不到他(走動時地上有淡淡的腳步灰塵),但還是打得到;被打中就現形。
 ##   隱身中按普通攻擊:瞬身到對手背後出手,同時解除隱身。
 ## 招式二(skill2,1 格):跟著武器變化
-##   雙匕首「迴旋斬」:向前滑步旋轉,斬擊周圍一圈並擊飛。
+##   雙匕首「迴旋斬」:向前滑步旋轉,斬擊周圍一圈並擊飛。對手浮在半空時刀光往上捲,挑得再高也掃得到。
 ##   長槍「架式」:  1 秒內不能移動;期間被任何攻擊打中,那一下無效,瞬身到對手背後用長槍把人挑起、砸向地面。
 ##   雙槍「賦魔」:  5 秒內槍擊命中會讓對手「燒傷」。
 ## 大招(super,3 格)「升級系統」
@@ -66,12 +68,18 @@ const RISE_HIT_TO := 0.20
 const RISE_SIZE := Vector2(210, 200)
 const RISE_EQUIP_AT := 0.26
 const RISE_SHOTS: Array[float] = [0.34, 0.43, 0.52, 0.61, 0.70]
-const RISE_END := 0.95
+# 每一槍打中後,對手到下一槍時該在多高(子彈一路把人壓回低空);最後一槍把人輕輕彈一下,浮在槍口前面
+const RISE_HEIGHTS: Array[float] = [135.0, 105.0, 70.0, 30.0]
+const RISE_STEER_MAX := 500.0       # 壓低 / 托高時,對手垂直速度的上限
+const RISE_FLOAT := Vector2(30.0, -240.0)
+const RISE_END := 0.76                # 最後一槍開完很快就能動:對手還浮著,來得及接著開槍
 const RISE_MISS_END := 0.50         # 沒挑到人:換好槍就收招,不開槍
 const RISE_REACH := 460.0           # 對空的槍擊打得到身前多遠
 const RISE_LANE := 60.0
 # 雙槍 → 雙匕首:瞬移、斬擊身邊一圈
-const BLINK_DISTANCE := 200.0
+const BLINK_DISTANCE := 200.0       # 推著搖桿:照方向移這麼遠
+const BLINK_AUTO := 420.0           # 沒推搖桿:移到對手身邊,最遠移這麼多(雙槍的射程內都到得了)
+const BLINK_BESIDE := 70.0          # 移到離對手多遠的地方
 const BLINK_LANE := 65.0            # 搖桿往裡 / 往外推時,縱深上移動多少
 const BLINK_HIT_FROM := 0.05
 const BLINK_HIT_TO := 0.17
@@ -88,6 +96,8 @@ const AMBUSH_BONUS := 1.8           # 「暗殺者」:背刺第一擊的傷害�
 # 招式二
 const SKILL2_COST := 100
 const SPIN_LANE := 55.0             # 迴旋斬在縱深上打得到多遠
+const SPIN_AIR_FROM := 40.0         # 對手浮得比這個高:刀光往上捲,判定加高
+const SPIN_AIR_SIZE := Vector2(230, 330)
 const CRESCENT_LANE := 85.0         # 長槍橫掃
 const STANCE_TIME := 1.0
 const STANCE_TIME_MASTER := 1.6     # 拿到「長槍精通」之後
@@ -159,8 +169,9 @@ var _scaled_moves: Dictionary = {}         # 套用卡牌加成後的招式複�
 var _link_move: AttackData                 # 佔位用(攻擊狀態需要一個招式;startup 是目前這個姿勢要播多久)
 var _rush_hit: AttackData                  # 衝刺刺中的那一下
 var _rise_hit: AttackData                  # 上挑
-var _rise_shot: AttackData                 # 對空的槍擊
-var _rise_shot_last: AttackData            # 最後一槍:擊落
+var _rise_shot_first: AttackData           # 對空的第一槍
+var _rise_shot: AttackData                 # 第二到第四槍(不加深連段衰減)
+var _rise_shot_last: AttackData            # 最後一槍:把人彈在槍口前面
 var _blink_hit: AttackData                 # 瞬移後的斬擊
 var _link := Link.NONE
 var _link_stage := 0
@@ -272,8 +283,12 @@ func _build_moves() -> void:
 	_link_move = AttackData.make(0, 1.0, 0.0, 0.0, Vector2(60, -60), Vector2(10, 10), Vector2.ZERO, 0.0, false, 0.0)
 	_rush_hit = _tint(AttackData.make(40, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2.ZERO, 0.5, false, 0.0), spear)
 	_rise_hit = _tint(AttackData.make(46, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(30, -880), 0.0, true, 0.0), spear)
-	_rise_shot = _tint(AttackData.make(16, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(30, 0), 0.30, false, 0.0), gun)
-	_rise_shot_last = _tint(AttackData.make(30, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(160, -380), 0.0, true, 0.0), gun)
+	_rise_shot_first = _tint(AttackData.make(16, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(30, 0), 0.30, false, 0.0), gun)
+	# 五槍在連段衰減上只算一下:第二槍以後不再加深
+	_rise_shot = _rise_shot_first.duplicate()
+	_rise_shot.light_combo = true
+	_rise_shot_last = _tint(AttackData.make(30, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, RISE_FLOAT, 0.0, true, 0.0), gun)
+	_rise_shot_last.light_combo = true
 	_blink_hit = _tint(AttackData.make(56, 0.0, 0.0, 0.0, Vector2.ZERO, Vector2.ONE, Vector2(20, -560), 0.0, true, 0.0), dagger)
 	_equip(weapon)
 
@@ -495,6 +510,21 @@ func _check_hits() -> void:
 		_hit_targets.append(target)
 		target.take_hit(_effective_move(_move), self)
 		_on_attack_hit(target, _move)
+	if _move == _spin_move:
+		_spin_reach_up()
+
+
+## 迴旋斬對浮空的對手:刀光往上捲,判定加高(雙匕首第四下把人挑得很高,平常的高度會從腳底下掃過去)。
+func _spin_reach_up() -> void:
+	if opponent == null or _hit_targets.has(opponent) or opponent.height() < SPIN_AIR_FROM:
+		return
+	var center := global_position + Vector2(facing * _spin_move.hitbox_offset.x, -SPIN_AIR_SIZE.y / 2.0)
+	if not _rect_hits_opponent(center, SPIN_AIR_SIZE, NAN, SPIN_LANE):
+		return
+	_hit_targets.append(opponent)
+	_spawn_effect("uppercut", Vector2(opponent.global_position.x, ground_y), _bright(Color(_spin_move.color, 1.0), 1.3), 1.3, facing < 0, 0.0, true)
+	opponent.take_hit(_effective_move(_spin_move), self)
+	_on_attack_hit(opponent, _spin_move)
 
 
 func _show_slash() -> void:
@@ -658,6 +688,7 @@ func _tick_rise(delta: float) -> void:
 
 
 ## 對空的一槍:朝對手現在的位置打;打不到(太遠、已經倒地)就朝斜上方打空。
+## 打中了就順便決定他接下來往哪飄:前四槍把人一路壓回低空,最後一槍輕輕彈一下,讓他浮在槍口前面。
 func _fire_rise_shot(last: bool) -> void:
 	var muzzle := global_position + Vector2(facing * 34.0, -96.0)
 	var end := muzzle + Vector2(facing * 150.0, -250.0)
@@ -668,8 +699,18 @@ func _fire_rise_shot(last: bool) -> void:
 	if hits:
 		end = opponent.global_position + Vector2(0.0, -BODY_SIZE.y * 0.5)
 	_tracer(muzzle, end)
-	if hits and _land(_effective_move(_rise_shot_last if last else _rise_shot)):
-		_burn(opponent)
+	if not hits:
+		return
+	var shot := _rise_shot_last if last else (_rise_shot_first if _link_shots == 1 else _rise_shot)
+	if not _land(_effective_move(shot)):
+		return
+	_burn(opponent)
+	if last or opponent.state != State.LAUNCHED:
+		return
+	# 到下一槍為止要掉(或升)到指定的高度:算出需要的垂直速度(往下為正)
+	var wait := RISE_SHOTS[_link_shots] - RISE_SHOTS[_link_shots - 1]
+	var drop := opponent.height() - RISE_HEIGHTS[_link_shots - 1]
+	opponent.velocity = Vector2(facing * 20.0, clampf(drop / wait - GRAVITY * wait / 2.0, -RISE_STEER_MAX, RISE_STEER_MAX))
 
 
 ## 雙槍 → 雙匕首:照搖桿的方向瞬移一小段(人在半空也會落到地上),換成雙匕首。
@@ -687,16 +728,17 @@ func _blink() -> void:
 	_link_pose("spin", BLINK_END)
 
 
-## 瞬移多遠:x 是左右、y 是縱深。玩家照搖桿的方向(沒推就是往前);電腦直接移到對手身邊。
+## 瞬移多遠:x 是左右、y 是縱深。推著搖桿就照搖桿的方向;沒推(電腦一律算沒推)就移到對手身邊。
+## 對手隱身、看不到人的時候沒有目標,往前移一小段。
 func _blink_step() -> Vector2:
-	if cpu_driven and opponent != null:
-		var gap := opponent.global_position.x - global_position.x
-		var beside := gap - signf(gap) * 70.0 if absf(gap) > 70.0 else 0.0
-		return Vector2(clampf(beside, -BLINK_DISTANCE, BLINK_DISTANCE), clampf(opponent.ground_y - ground_y, -BLINK_LANE, BLINK_LANE))
-	var push := _move_input()
-	if push == Vector2.ZERO:
-		push = Vector2(facing, 0.0)
-	return Vector2(push.x * BLINK_DISTANCE, push.y * BLINK_LANE)
+	var push := Vector2.ZERO if cpu_driven else _move_input()
+	if push != Vector2.ZERO:
+		return Vector2(push.x * BLINK_DISTANCE, push.y * BLINK_LANE)
+	if opponent == null or opponent.ai_hidden():
+		return Vector2(facing * BLINK_DISTANCE, 0.0)
+	var gap := opponent.global_position.x - global_position.x
+	var beside := gap - signf(gap) * BLINK_BESIDE if absf(gap) > BLINK_BESIDE else 0.0
+	return Vector2(clampf(beside, -BLINK_AUTO, BLINK_AUTO), clampf(opponent.ground_y - ground_y, -BLINK_LANE, BLINK_LANE))
 
 
 func _tick_blink(_delta: float) -> void:
@@ -1283,7 +1325,7 @@ func ai_wants_swap() -> bool:
 		# 武器連擊:普通攻擊打中了才接;雙槍的瞬移要移過去斬得到人才用
 		if not _can_link() or _hit_targets.is_empty() or opponent == null:
 			return false
-		return weapon != Weapon.GUN or absf(opponent.global_position.x - global_position.x) <= BLINK_DISTANCE + 150.0
+		return weapon != Weapon.GUN or absf(opponent.global_position.x - global_position.x) <= BLINK_AUTO + 100.0
 	return weapon != _ai_weapon and state in [State.IDLE, State.MOVE]
 
 

@@ -20,6 +20,8 @@ extends Resource
 @export var unblockable: bool = false
 ## 不受連段上限限制:打到上限(25 下)以後也不會強制把對手擊飛(一口氣連打很多下的大招用)
 @export var ignores_combo_limit: bool = false
+## 不加深連段衰減:連段數照樣加一,但後面的傷害不會因為這一下再變低(一口氣打很多下的招式,第二下以後用)
+@export var light_combo: bool = false
 ## 出招時自身往前踏的速度
 @export var lunge: float = 120.0
 ## 命中時攻擊方是否累積氣量(耗氣招式設為 false)

@@ -202,6 +202,7 @@ var _cast_release := 0.0
 var _cast_callback: Callable
 var _cast_fired := false
 var _combo_hits := 0
+var _combo_light := 0  # 其中幾下不加深傷害衰減(AttackData.light_combo)
 var _combo_damage := 0
 ## 連段到達上限後的那次擊飛:落地前不能再被追打。一般的擊飛則可以在空中被連擊。
 var _launch_protected := false
@@ -1678,7 +1679,7 @@ func take_hit(move: AttackData, attacker: Fighter) -> void:
 	_set_hitbox(false)
 	_stop_tumble()
 	var tumbles := move.launches and move.tumbles
-	var damage := _register_hit(move.damage)
+	var damage := _register_hit(move.damage, move.light_combo)
 	_set_health(health - damage)
 	Sfx.play("ko" if health <= 0 else ("hit_heavy" if move.launches else "hit_light"))
 	add_energy(int(damage * ENERGY_PER_DAMAGE_TAKEN))
@@ -1745,8 +1746,11 @@ func _set_state(new_state: State, force: bool = false) -> void:
 
 
 ## 記錄一次受擊,回傳套用連段衰減後的實際傷害。
-func _register_hit(raw_damage: int) -> int:
-	var scale_factor := maxf(1.0 - COMBO_DAMAGE_STEP * _combo_hits, COMBO_DAMAGE_FLOOR)
+## light 為 true 的這一下不加深衰減:連段數照加,但之後的傷害不會因為它再變低。
+func _register_hit(raw_damage: int, light: bool = false) -> int:
+	var scale_factor := maxf(1.0 - COMBO_DAMAGE_STEP * (_combo_hits - _combo_light), COMBO_DAMAGE_FLOOR)
+	if light:
+		_combo_light += 1
 	if state == State.STUNNED:
 		scale_factor *= _stun_damage_scale
 	scale_factor *= _taken_scale()
@@ -1761,6 +1765,7 @@ func _end_combo() -> void:
 	if _combo_hits == 0:
 		return
 	_combo_hits = 0
+	_combo_light = 0
 	_combo_damage = 0
 	combo_changed.emit(0, 0)
 
