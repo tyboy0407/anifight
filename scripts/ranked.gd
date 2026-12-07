@@ -9,7 +9,9 @@ extends RefCounted
 ##   輸:扣 LOSS(牌位越高扣得越多),連勝中斷。同一個牌位裡會掉小階;扣到牌位的底還不夠就掉回上一個牌位。
 ##   保護:剛升上新的牌位後的 3 場(SHIELD_MATCHES),輸了最多扣到這個牌位的底,不會掉下去。
 ##   中途離開:對戰開始時先記一筆「進行中」(pending);沒打完就離開,下次回來算一敗。
-## 電腦的強度看現在第幾階(difficulty):反應一路變快、越來越少發呆;大師以上生命與傷害還會逐步提高。
+## 電腦的強度看現在第幾階(difficulty):反應一路變快、越來越少發呆、戰術越來越精(skill);大師以上生命與傷害還會逐步提高。
+## 另外電腦會從和你打過的每一場學習(CpuBrain):你贏越多它整體越強,連輸的時候稍微放鬆;也會記住你的習慣。
+## 每一場的對手有一個隨機的暱稱、和你差不多的牌位、一種打法風格(foe_profile),配對畫面與對戰中會顯示。
 
 const TIERS: Array[Dictionary] = [
 	{"id": "bronze", "name": "青銅", "color": Color(0.82, 0.54, 0.32)},
@@ -33,8 +35,17 @@ const STREAK_BONUS_MAX := 10
 const SHIELD_MATCHES := 3
 ## 每個牌位第一階的電腦:think 是反應時間的倍率(越小越快,1 = 一般電腦對戰)、idle 是該出手時發呆的機率。
 ## 同一個牌位裡的三個小階,往下一個牌位的數字平均靠過去;最後多一筆是傳說 I 之後的極限。
-const THINK: Array[float] = [1.9, 1.6, 1.35, 1.15, 1.0, 0.85, 0.72, 0.62, 0.55]
-const IDLE: Array[float] = [0.4, 0.3, 0.2, 0.12, 0.06, 0.02, 0.0, 0.0, 0.0]
+const THINK: Array[float] = [1.45, 1.28, 1.14, 1.02, 0.92, 0.82, 0.72, 0.63, 0.55]
+const IDLE: Array[float] = [0.2, 0.14, 0.08, 0.04, 0.01, 0.0, 0.0, 0.0, 0.0]
+## 戰術的精準度(CpuController.skill,0..1):越高越常選對的打法、連段打得越完整、越會閃、越會抓破綻。
+const SKILL: Array[float] = [0.34, 0.45, 0.56, 0.66, 0.75, 0.84, 0.92, 1.0, 1.0]
+## 對手的打法風格(CpuBrain.STYLES 的 id);均衡型出現的機會多一點。
+const FOE_STYLES: Array[String] = ["balanced", "balanced", "aggressive", "patient", "tricky", "zoner"]
+## 對手暱稱的前半與後半,隨機各挑一個湊起來(都是編的)。
+const NAME_HEADS: Array[String] = ["夜貓", "阿哲", "小黑", "肝帝", "路過的", "佛系", "暴躁", "摸魚", "熬夜", "社畜",
+		"無敵", "隔壁", "半夜", "懶懶", "嘴砲", "低調", "手殘", "認真", "隨便", "神秘"]
+const NAME_TAILS: Array[String] = ["老王", "劍客", "咒術師", "忍者", "法師", "玩家", "高手", "新手", "路人", "阿伯",
+		"學長", "學妹", "貓貓", "熊熊", "企鵝", "拉麵", "布丁", "珍奶", "便當", "飯糰"]
 ## 大師(第 5 個牌位)起,電腦的生命與傷害倍率:從 BOOST_FROM 階開始每一階照比例加,到傳說 I 是 HEALTH_TOP / DAMAGE_TOP。
 const BOOST_TIER := 5
 const HEALTH_TOP := 1.5
@@ -90,8 +101,9 @@ static func tier_floor(rating: int) -> int:
 	return tier_of(rating) * DIVISIONS * STEP_POINTS
 
 
-## 這個積分會遇到多強的電腦:{think, idle, health, damage}。
-static func difficulty(rating: int) -> Dictionary:
+## 這個積分會遇到多強的電腦:{think, idle, skill, health, damage}。
+## learned 是電腦從和你交手學到的整體實力加成(CpuBrain.bonus(),可以是負的):只影響反應、發呆與戰術,不加血也不加傷害。
+static func difficulty(rating: int, learned: float = 0.0) -> Dictionary:
 	var step := step_of(rating)
 	@warning_ignore("integer_division")
 	var tier := step / DIVISIONS
@@ -99,6 +111,7 @@ static func difficulty(rating: int) -> Dictionary:
 	var result := {
 		"think": lerpf(THINK[tier], THINK[tier + 1], within),
 		"idle": lerpf(IDLE[tier], IDLE[tier + 1], within),
+		"skill": lerpf(SKILL[tier], SKILL[tier + 1], within),
 		"health": 1.0,
 		"damage": 1.0,
 	}
@@ -107,6 +120,13 @@ static func difficulty(rating: int) -> Dictionary:
 		var boost := float(step - first + 1) / float(step_count() - first)
 		result.health = snappedf(lerpf(1.0, HEALTH_TOP, boost), 0.01)
 		result.damage = snappedf(lerpf(1.0, DAMAGE_TOP, boost), 0.01)
+	result.skill = clampf(float(result.skill) + learned, 0.0, 1.15)
+	if learned > 0.0:
+		result.think = float(result.think) * (1.0 - 0.6 * learned)
+		result.idle = maxf(float(result.idle) - 0.5 * learned, 0.0)
+	elif learned < 0.0:
+		result.think = float(result.think) * (1.0 - 0.8 * learned)
+		result.idle = float(result.idle) - 0.4 * learned
 	return result
 
 
@@ -223,12 +243,29 @@ static func pick_foe(last: Array = [-1, 0]) -> Array:
 	return pool[randi() % pool.size()]
 
 
+## 這一場對手的樣子:{name 暱稱, rating 對手的積分(和你差不多), style 打法風格的 id, style_name 風格的名字}。
+static func foe_profile(rating: int) -> Dictionary:
+	var foe_name := NAME_HEADS[randi() % NAME_HEADS.size()] + NAME_TAILS[randi() % NAME_TAILS.size()]
+	if randf() < 0.35:
+		foe_name += str(randi_range(1, 99))
+	var style := FOE_STYLES[randi() % FOE_STYLES.size()]
+	return {
+		"name": foe_name,
+		"rating": maxi(rating + randi_range(-45, 60), 0),
+		"style": style,
+		"style_name": str(CpuBrain.STYLE_NAMES.get(style, "")),
+	}
+
+
 ## 準備好一場牌位賽的設定,交給 GameState.ranked_fight:
-##   rating(開打時的積分)、cpu(電腦的反應)、foe_setup(交給對手 Fighter.apply_story 的生命與傷害倍率)。
+##   rating(開打時的積分)、cpu(電腦的反應、戰術精準度、風格、要不要學這位玩家)、
+##   foe_setup(交給對手 Fighter.apply_story 的生命與傷害倍率)、foe(對手的暱稱、牌位、風格,見 foe_profile)。
 static func fight_setup(rating: int) -> Dictionary:
-	var level := difficulty(rating)
+	var level := difficulty(rating, CpuBrain.bonus())
+	var foe := foe_profile(rating)
 	return {
 		"rating": rating,
-		"cpu": {"think": level.think, "idle": level.idle},
+		"cpu": {"think": level.think, "idle": level.idle, "skill": level.skill, "style": foe.style, "learn": true},
 		"foe_setup": {"health": level.health, "damage": level.damage},
+		"foe": foe,
 	}

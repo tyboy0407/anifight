@@ -1031,6 +1031,20 @@ func ai_wants_attack() -> bool:
 	return false
 
 
+## 給電腦對手的提示:正在揮的這一下普通攻擊有沒有打中人(打中了才值得把連段打完、取消接招式)。
+func ai_hit_confirmed() -> bool:
+	return state == State.ATTACK and not _hit_targets.is_empty()
+
+
+## 給電腦對手的提示:普通攻擊第一下大約打得到多遠(自己到對手的左右距離)。電腦用它抓出手的距離,
+## 也用對手的這個數字判斷「站在哪裡剛好讓他揮空」。
+func ai_attack_reach() -> float:
+	if _ground_moves.is_empty():
+		return 115.0
+	var first := _ground_moves[0]
+	return first.hitbox_offset.x + first.hitbox_size.x * 0.5 + BODY_SIZE.x * 0.5 - 5.0
+
+
 ## 給觸控按鈕的提示:這個招式鍵("skill"、"skill2"、"super")的冷卻還剩幾秒;0 就是沒有在冷卻。
 ## 招式有冷卻時間的角色覆寫。
 func skill_cooldown(_key: String) -> float:
@@ -1350,6 +1364,12 @@ func ai_fly_low() -> bool:
 ## 另外可以帶 block(一整條射線,左右躲不掉)、aimed(瞄準著人打的,衝上去也沒用)。
 func ai_hazards() -> Array[Dictionary]:
 	return []
+
+
+## 給電腦對手的提示:這個角色現在開著「整個場地都打得到、躲不掉」的持續傷害(領域之類)。
+## 電腦在這段時間不會站著等、也不會跳(在空中被打到會一直被打浮起來),只會壓上去打。
+func ai_field_active() -> bool:
+	return false
 
 
 ## 給電腦對手的提示:招式一、招式二、大招在縱深上打得到多遠(對手的縱深差在這之內,電腦才會放)。

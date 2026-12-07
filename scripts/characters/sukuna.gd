@@ -437,6 +437,11 @@ func _tick_cleave(delta: float) -> void:
 
 # ---------- 領域展開・伏魔御廚子 ----------
 
+## 領域開著的時候:整個場地都會被斬擊打到,電腦對手不該站著等或跳起來。
+func ai_field_active() -> bool:
+	return _domain_time > 0.0
+
+
 func _release_domain() -> void:
 	Sfx.play("domain_shrine")
 	_end_domain()

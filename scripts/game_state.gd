@@ -6,6 +6,7 @@ const MENU_SCENE := "res://scenes/menu.tscn"
 const STORY_SCENE := "res://scenes/story.tscn"
 const SELECT_SCENE := "res://scenes/select.tscn"
 const FIGHT_SCENE := "res://scenes/main.tscn"
+const MATCH_SCENE := "res://scenes/matchmaking.tscn"
 const PLAYER_COLORS: Array[Color] = [Color(0.95, 0.4, 0.35), Color(0.35, 0.6, 0.95)]
 ## 真人對戰的連線中繼伺服器:發房間號碼、轉送雙方的訊息。程式與說明在 server/src/index.js,
 ## 改過之後要重新部署(npm --prefix server run deploy)。開房間連 /create,加入連 /join?code=四位數。

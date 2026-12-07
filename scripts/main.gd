@@ -28,6 +28,8 @@ const STORY_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時�
 const STORY_WIN_DELAY := 2.6    # 故事模式打贏後,過多久回到故事畫面
 const RANKED_HINT := "移動 W/A/S/D  攻擊 J  跳 K  重擊 L(1格)  挨打時脫出 H(2格)   |   M 聲音開關   Esc 認輸"
 const RANKED_RESULT_DELAY := 1.4  # 牌位賽打完,過多久跳出結算
+const STORY_SKILL_MIN := 0.15     # 故事模式的電腦:戰術精準度的範圍(關卡沒有給 skill 的時候照反應速度算)
+const STORY_SKILL_MAX := 0.55
 # 破壁:用招式把對手打去撞地圖最邊緣的牆,累計這麼多次就把牆撞破,換到另一個場景並追擊(見 wall_break.gd)
 const WALL_BREAK_HITS := 2
 const INTRO_PAUSE := 0.25  # 開場演出:一位演完後停多久才換下一位(或開打)
@@ -125,6 +127,8 @@ func _ready() -> void:
 		var cpu_setup: Dictionary = _story.get("cpu", {})
 		_cpu.think_scale = float(cpu_setup.get("think", 1.0))
 		_cpu.idle_chance = float(cpu_setup.get("idle", 0.0))
+		# 關卡沒有指定 skill:照反應速度決定,反應慢的關卡戰術也比較粗(前面的關卡不會突然變難)
+		_cpu.skill = float(cpu_setup.get("skill", clampf(0.75 - 0.3 * _cpu.think_scale, STORY_SKILL_MIN, STORY_SKILL_MAX)))
 		_cpu.set_enabled(true)
 		_hud.set_p2_mode("故事模式")
 	elif not _ranked.is_empty():
@@ -132,8 +136,16 @@ func _ready() -> void:
 		var cpu_level: Dictionary = _ranked.get("cpu", {})
 		_cpu.think_scale = float(cpu_level.get("think", 1.0))
 		_cpu.idle_chance = float(cpu_level.get("idle", 0.0))
+		_cpu.skill = float(cpu_level.get("skill", 0.6))
+		_cpu.style = str(cpu_level.get("style", "balanced"))
+		_cpu.learn = bool(cpu_level.get("learn", false))
 		_cpu.set_enabled(true)
-		_hud.set_p2_mode("牌位賽  %s" % Ranked.rank_name(int(_ranked.get("rating", 0))))
+		# 右上角顯示對手的暱稱與牌位(配對到的「對手」);沒有就顯示自己現在的牌位
+		var foe_profile: Dictionary = _ranked.get("foe", {})
+		if foe_profile.is_empty():
+			_hud.set_p2_mode("牌位賽  %s" % Ranked.rank_name(int(_ranked.get("rating", 0))))
+		else:
+			_hud.set_p2_mode("%s  %s" % [str(foe_profile.get("name", "")), Ranked.rank_name(int(foe_profile.get("rating", 0)))])
 		Ranked.begin_match([GameState.selection[1], GameState.forms[1]])
 	else:
 		_set_cpu_enabled(GameState.cpu_enabled)
@@ -754,11 +766,12 @@ func _story_match_over(won: bool, headline: String) -> void:
 func _ranked_match_over(won: bool, headline: String) -> void:
 	_ranked_done = true
 	var summary := Ranked.record(won)
+	var lessons := _ranked_learn(won)
 	_hud.show_message("%s\n%s" % [headline, "勝利!" if won else "敗北…"])
 	await get_tree().create_timer(RANKED_RESULT_DELAY, true, false, true).timeout
 	if is_inside_tree() and not _leaving:
 		_hud.show_message("", 0.01)
-		_show_rank_panel(summary, "")
+		_show_rank_panel(summary, "", lessons)
 
 
 ## 牌位賽還沒打完就要離開:當場算一敗。
@@ -769,10 +782,18 @@ func _ranked_forfeit() -> void:
 	_cpu.set_enabled(false)
 	for fighter in _fighters:
 		fighter.input_enabled = false
-	_show_rank_panel(Ranked.record(false), "中途認輸")
+	var summary := Ranked.record(false)
+	_show_rank_panel(summary, "中途認輸", _ranked_learn(false))
 
 
-func _show_rank_panel(summary: Dictionary, note: String) -> void:
+## 牌位賽打完:讓電腦把這一場學到的東西存起來(對你有效的打法、你的習慣、整體實力的增減)。
+## 回傳給結算畫面看的幾句話。
+func _ranked_learn(player_won: bool) -> Array[String]:
+	_cpu.finish_round()
+	return CpuBrain.end_match(player_won)
+
+
+func _show_rank_panel(summary: Dictionary, note: String, lessons: Array[String] = []) -> void:
 	if _rank_panel != null:
 		return
 	_rank_panel = RankPanel.new()
@@ -780,12 +801,12 @@ func _show_rank_panel(summary: Dictionary, note: String) -> void:
 	_rank_panel.next_requested.connect(_ranked_next)
 	_rank_panel.select_requested.connect(_ranked_leave.bind(GameState.SELECT_SCENE))
 	_rank_panel.menu_requested.connect(_ranked_leave.bind(GameState.MENU_SCENE))
-	_rank_panel.show_result(summary, note)
+	_rank_panel.show_result(summary, note, lessons)
 	if _touch != null:
 		_touch.visible = false  # 結算面板上有自己的按鈕
 
 
-## 同一個角色再打一場:重新配一位對手,強度照最新的牌位。
+## 同一個角色再打一場:重新配一位對手,強度照最新的牌位;先到配對畫面演一段「尋找對手」再開打。
 func _ranked_next() -> void:
 	if _leaving:
 		return
@@ -795,7 +816,7 @@ func _ranked_next() -> void:
 	GameState.selection[1] = int(foe[0])
 	GameState.forms[1] = int(foe[1])
 	GameState.ranked_fight = Ranked.fight_setup(int(state.rating))
-	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
+	get_tree().change_scene_to_file(GameState.MATCH_SCENE)
 
 
 func _ranked_leave(scene: String) -> void:

@@ -13,6 +13,7 @@ extends RefCounted
 ##                     {"rampage": "never"} / {"rampage": "always"}:鳴人這一場不會爆走 / 整場都是尾獸型態;
 ##                     {"flight": false}:芙莉蓮這一場不用飛行魔法;{"tint": 顏色}:整個人染成那個顏色)
 ##   think / idle      電腦的反應速度(越大越慢)與發呆的機率
+##   skill             電腦的戰術精準度(0~1,越高越會選打法、閃招、抓破綻);不寫就照 think 自動決定(反應越慢的關卡越低)
 ##   rounds            要贏幾回合(預設 1)
 ##   exp               第一次過關拿到的經驗值(重打只有一部分,見 REPLAY_EXP)
 ##   unlock            過關後主角領悟的能力(abilities 裡的 id);沒有就不寫
@@ -1426,6 +1427,7 @@ static func fight_setup(story_id: String, stage_index: int, progress: Dictionary
 			{"health": float(stage.get("health", 1.0)), "damage": float(stage.get("damage", 1.0))}.merged(stage.get("foe_setup", {})),
 		],
 		"rounds": int(stage.get("rounds", 1)),
-		"cpu": {"think": float(stage.get("think", 1.0)), "idle": float(stage.get("idle", 0.0))},
+		"cpu": {"think": float(stage.get("think", 1.0)), "idle": float(stage.get("idle", 0.0))}.merged(
+				{"skill": float(stage.skill)} if stage.has("skill") else {}),
 		"tip": str(stage.get("tip", "")),
 	}

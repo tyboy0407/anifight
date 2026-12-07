@@ -1,16 +1,21 @@
 class_name CpuController
 extends Node
-## 簡易電腦對手:透過按下 / 放開該玩家的輸入動作來操作角色,
-## 所以對任何角色都適用,不需要改角色本身的程式。
+## 電腦對手:透過按下 / 放開該玩家的輸入動作來操作角色,所以對任何角色都適用,不需要改角色本身的程式。
+##
+## 分成兩層:
+##   反應:脫出、把打中的連段打完、閃範圍招式、閃對手的普攻、抓對手揮空或收招的破綻、放超必殺的時機。
+##        這些看當下的狀況馬上做,做得多準看 skill。
+##   打法:沒有東西要反應的時候,不是一直往對手走,而是從 CpuBrain 挑一種打法維持一小段時間
+##        (正面強攻、繞側面接近、保持距離等對手揮空、遠距離牽制、錯開一步引對手出手、拉開重整、跳進去),
+##        打完看結果好不好,下一次照結果調整。對手倒地、回合剛開始各有自己的一套選擇。
+## 電腦只看得到畫面上看得到的東西(對手的位置、正在做的動作),不會偷看玩家按了什麼鍵。
 
 const THINK_MIN := 0.08
 const THINK_MAX := 0.22
 const TAP := 0.05
 const HOLD_BASE := 0.1      # 要一直按住的按鍵:每次判斷都重按,按到下一次判斷之後再多這麼久
 const FAR := 380.0
-const CLOSE := 115.0
-# 閃避對手的範圍攻擊。不是每次都閃;只打一條縱深的招式往裡或往外走開,整個縱深都打得到的左右走開。
-const DODGE_CHANCE := 0.8
+# 閃避對手的範圍攻擊。只打一條縱深的招式往裡或往外走開,整個縱深都打得到的左右走開。
 const DODGE_MARGIN := 10.0
 const DODGE_ROOM := 200.0  # 離場邊不到這個距離就當作沒有退路
 const PUNISH_REACH := 460.0 # 對手收招的破綻:這個距離內走上去打
@@ -18,17 +23,50 @@ const PUNISH_REACH := 460.0 # 對手收招的破綻:這個距離內走上去打
 const LANE_ALIGNED := 20.0
 const LANE_MARGIN := 14.0   # 閃開的時候多走這麼遠才算安全
 const SIDESTEP := 0.28      # 近身側移閃普攻:往裡或往外走這麼久
+const FLANK_OFFSET := 50.0  # 繞側面:和對手錯開這麼遠的縱深走過去
+const BAIT_OFFSET := 42.0   # 引誘:站在剛好打不到的那條線上
+const ZONE_RANGE := 340.0   # 牽制:至少拉開這麼遠
+const RETREAT_RANGE := 440.0
+## 每種打法維持多久(秒,最短與最長),順序同 CpuBrain.Intent
+const INTENT_TIME: Array[Vector2] = [Vector2(0.9, 1.5), Vector2(1.1, 1.8), Vector2(1.0, 1.9), Vector2(1.2, 2.2),
+		Vector2(0.9, 1.6), Vector2(0.6, 1.1), Vector2(0.9, 1.2)]
+const OKI_TIME := 1.8       # 對手倒地時選的打法:維持到他起身後一下子
+const S := Fighter.State
+const I := CpuBrain.Intent
 
 var fighter: Fighter
 var enabled: bool = true
 ## 要代按哪一位玩家的按鍵;-1 是 fighter 自己的。連線對戰的測試會指定成 0(這台裝置上的人)。
 var action_player := -1
-## 強度(故事模式的敵人用):think_scale 越大反應越慢;idle_chance 是每次該出手時發呆的機率。
+## 強度:think_scale 越大反應越慢;idle_chance 是每次該出手時發呆的機率;
+## skill(0..1 多一點)是戰術的精準度:越高越常選對的打法、連段越完整、越會閃、越會抓破綻。
 var think_scale := 1.0
 var idle_chance := 0.0
+var skill := 0.6
+## 打法的風格(CpuBrain.STYLES 的 id)。
+var style := "balanced"
+## 要不要學這位對手的習慣並存檔(牌位賽)。
+var learn := false
+## 用不用模擬訓練出來的戰術表(訓練工具做對照時才會關掉)。
+var trained := true
 
 var _held: Dictionary = {}  # 動作名稱 -> 剩餘按住秒數
 var _think := 0.0
+var _brain: CpuBrain
+var _intent := -1
+var _intent_ctx := -1
+var _intent_left := 0.0
+var _beat := 0.0            # 等對手出手的耐心:歸零就自己踏進去
+var _side := 1              # 繞側面、引誘時站哪一邊(1 往外、-1 往裡)
+var _jumped := false        # 跳進去:已經起跳了
+var _round_fresh := true    # 回合剛開始,還沒選過打法
+var _had_input := false
+var _last_health := 0
+var _chip_left := 0.0       # 剛被遠處的東西打到(招式、領域):這段時間不站著等,壓上去
+# 觀察對手的習慣(牌位賽)
+var _foe_state := -1
+var _foe_ground := 0.0
+var _wake_left := 0.0
 
 
 func set_enabled(value: bool) -> void:
@@ -41,13 +79,55 @@ func _exit_tree() -> void:
 	_release_all()
 
 
+## 一場打完(或中途結束):把還沒結算的那一段打法結算掉。
+func finish_round() -> void:
+	if _brain != null and fighter != null and fighter.opponent != null:
+		_brain.settle(fighter.health, fighter.opponent.health)
+	_intent = -1
+
+
+## 目前的戰術腦(第一次用到才建立)。
+func brain() -> CpuBrain:
+	if _brain == null:
+		_brain = CpuBrain.new()
+		_brain.learn = learn
+		_brain.trained = trained
+		_brain.setup(fighter, fighter.opponent)
+	_brain.skill = skill
+	_brain.style = style
+	return _brain
+
+
 func _physics_process(delta: float) -> void:
 	if not enabled or fighter == null or fighter.opponent == null:
 		return
 	_tick_held(delta)
 	if not fighter.input_enabled:
 		_release_all()
+		if _had_input:
+			# 回合結束:把最後一段打法結算掉
+			_had_input = false
+			if _brain != null:
+				_brain.settle(fighter.health, fighter.opponent.health)
+			_intent = -1
 		return
+	if not _had_input:
+		_had_input = true
+		_round_fresh = true
+		_intent = -1
+		_foe_state = fighter.opponent.state
+		_foe_ground = fighter.opponent.ground_y
+		if _brain != null:
+			_brain.forget()
+	if learn:
+		_observe(delta)
+	# 對手不在身邊卻掉血了:是被招式或領域之類的東西打到。站著等只會一直挨打,接下來一小段時間改成壓上去
+	if fighter.health < _last_health and absf(fighter.opponent.global_position.x - fighter.global_position.x) > 170.0:
+		_chip_left = 1.5
+	_last_health = fighter.health
+	_chip_left -= delta
+	_intent_left -= delta
+	_beat -= delta
 	_think -= delta
 	if _think > 0.0:
 		return
@@ -55,6 +135,32 @@ func _physics_process(delta: float) -> void:
 	if idle_chance > 0.0 and randf() < idle_chance:
 		return
 	_decide()
+
+
+## 記下對手(玩家)的習慣:在什麼距離出手、多常跳、起身後會不會馬上出手、閃的時候往哪邊走。
+func _observe(delta: float) -> void:
+	var foe := fighter.opponent
+	var distance := absf(foe.global_position.x - fighter.global_position.x)
+	CpuBrain.note("seconds", delta)
+	if foe.state != _foe_state:
+		if foe.state == S.ATTACK or foe.state == S.CAST:
+			CpuBrain.note("attack_far" if distance > FAR else ("attack_mid" if distance > 170.0 else "attack_close"))
+			if _wake_left > 0.0:
+				_wake_left = 0.0
+				CpuBrain.note("wake_attack")
+		elif foe.state == S.JUMP and (_foe_state == S.IDLE or _foe_state == S.MOVE) and distance < 450.0:
+			CpuBrain.note("jumps")
+		if _foe_state == S.GETUP:
+			_wake_left = 0.45
+		_foe_state = foe.state
+	if _wake_left > 0.0:
+		_wake_left -= delta
+		if _wake_left <= 0.0:
+			CpuBrain.note("wake_other")
+	var lane_step := foe.ground_y - _foe_ground
+	_foe_ground = foe.ground_y
+	if fighter.state == Fighter.State.ATTACK and distance < 220.0 and absf(lane_step) > 0.5:
+		CpuBrain.note("lane_down" if lane_step > 0.0 else "lane_up", delta)
 
 
 func _decide() -> void:
@@ -65,14 +171,28 @@ func _decide() -> void:
 	var toward := "right" if dx > 0.0 else "left"
 	var away := "left" if dx > 0.0 else "right"
 	var roll := randf()
+	var sharp := clampf(skill, 0.0, 1.0)
 	# 存氣中:先不放耗氣的招式(脫出與超必殺不受影響)
 	var saving := me.ai_saving_energy()
 
+	# 自己被打飛、倒地、被定身:原本的打法作廢,起來之後重新看局面。
+	# 只是挨了一下小的(地面硬直)不算:不然一直被零星的傷害打到(例如領域裡的斬擊)就永遠在重新想、出不了手
+	if me.state in [S.LAUNCHED, S.DOWN, S.GETUP, S.STUNNED]:
+		_intent_left = 0.0
+
 	if me.can_escape():
-		# 地面硬直或在空中被追打
-		# 存氣中比較捨不得用氣脫出
-		if me.energy >= me.escape_cost() and roll < (0.05 if saving else 0.2):
-			_press("escape", TAP)
+		# 地面硬直或在空中被追打:血少的時候比較捨得用氣脫出,存氣中比較捨不得
+		if me.energy >= me.escape_cost():
+			var chance := lerpf(0.08, 0.26, sharp)
+			if me.health < me.max_health * 0.35:
+				chance *= 2.0
+			if saving:
+				chance *= 0.25
+			if roll < chance:
+				_press("escape", TAP)
+				return
+		# 不脫出:對手就在面前的話先按著普攻,硬直一結束就出手(一直被零星的傷害打到的時候才還得了手)
+		_mash_back(roll, sharp)
 		return
 	# 有「某招打中後按招式二追擊」的角色:時機很短,排在其他判斷前面(例如瞬身踢後的螺旋丸)
 	if me.ai_followup_skill2() and roll < 0.75:
@@ -96,28 +216,21 @@ func _decide() -> void:
 			_release("super")
 		return
 	# 連段最後一下把人打飛了:取消收招,直接開始集氣
-	if me.state == Fighter.State.ATTACK and me.ai_wants_gather() and roll < 0.8:
-		_release("left")
-		_release("right")
+	if me.state == S.ATTACK and me.ai_wants_gather() and roll < 0.8:
+		_stop()
 		_hold_super()
 		return
 	match me.state:
-		Fighter.State.DOWN:
-			if roll < 0.5:
+		S.DOWN:
+			if roll < lerpf(0.3, 0.75, sharp):
 				_press("jump", TAP)  # 倒地時按跳:快一點起身
 			return
-		Fighter.State.ATTACK:
-			# 連段:繼續按攻擊,偶爾取消接大招。
-			if me.ai_hold_back():
-				# 連段中要按住後退才會變化的角色(例如把苦無留在地上)
-				_move(away, 0.25)
-			if roll < 0.7:
-				_press("attack", TAP)
-			elif roll < 0.8 and not saving and me.energy >= Fighter.SPECIAL_COST + me.ai_energy_reserve():
-				_press("special", TAP)
-			elif roll < 0.87 and not saving and me.ai_combo_skill():
-				# 連段中招式一會變化的角色(例如千鳥雷槍)
-				_press("skill", TAP)
+		S.GETUP:
+			# 起身的瞬間對手貼在面前:有時候直接出手搶回來
+			_mash_back(roll * 2.0, sharp)
+			return
+		S.ATTACK:
+			_combo(roll, saving, away)
 			return
 
 	# 自己正在飛(例如芙莉蓮的飛行魔法):另一套操作
@@ -132,11 +245,12 @@ func _decide() -> void:
 
 	var gap := me.lane_gap(foe)
 	var lined := gap <= LANE_ALIGNED
+	var close := me.ai_attack_reach()
 	var hazard := _hazard_on_me()
 	# 對手飄在半空中而且有破綻(例如正在凝聚大招、飛得不夠高):跳上去打他。對手正瞄準著自己要打過來的時候先閃
 	if foe.ai_open() and foe.height() > me.height() + 60.0 and not foe.is_invulnerable() \
 			and not hazard.get("aimed", false):
-		if me.state == Fighter.State.JUMP:
+		if me.state == S.JUMP:
 			if distance < 130.0 and lined:
 				_press("attack", TAP)
 			else:
@@ -151,18 +265,18 @@ func _decide() -> void:
 			return
 
 	# 閃得掉的才閃;沒得閃的(整個縱深都打得到、又瞄準著人的射線)就照常打
-	if not hazard.is_empty() and roll < DODGE_CHANCE and _dodge(hazard):
+	if not hazard.is_empty() and roll < lerpf(0.55, 0.95, sharp) and _dodge(hazard):
 		return
 	# 對手在地上露出破綻(慢招收招中):走上去打
-	if hazard.is_empty() and foe.ai_open() and foe.on_ground() and (distance > CLOSE or not lined) and distance <= PUNISH_REACH and roll < 0.75:
+	if hazard.is_empty() and foe.ai_open() and foe.on_ground() and (distance > close or not lined) and distance <= PUNISH_REACH \
+			and roll < lerpf(0.5, 0.92, sharp):
 		_move(toward, 0.25)
 		_align(0.25)
 		return
 
 	# 對手打不到自己(離得遠、被打飛、倒地):按住大招集氣
 	if hazard.is_empty() and me.ai_wants_gather() and roll < 0.7:
-		_release("left")
-		_release("right")
+		_stop()
 		_hold_super()
 		return
 
@@ -185,62 +299,279 @@ func _decide() -> void:
 		_press("attack", TAP)
 		return
 
-	if foe.is_invulnerable():
-		# 對手倒地或無敵時不浪費招式,保持中距離。
+	var down := foe.state == S.DOWN or foe.state == S.GETUP or (foe.state == S.LAUNCHED and foe.is_invulnerable())
+	if foe.is_invulnerable() and not down:
+		# 對手正在脫出、演出中:碰不到,先退開
 		if distance < 200.0:
 			_move(away, 0.2)
 		return
 
-	# 對手正在近身出招、而且對得上自己的縱深:往裡或往外側移閃開,或是退後
-	if foe.state == Fighter.State.ATTACK and distance < 170.0 and gap <= Fighter.LANE_REACH + LANE_MARGIN \
-			and roll < 0.55 and not foe.ai_open():
-		if roll < 0.38:
-			_sidestep(SIDESTEP)
-		else:
-			_move(away, 0.3)
+	if not down and me.on_ground():
+		var foe_reach := foe.ai_attack_reach()
+		var threatened := distance < foe_reach + 60.0 and gap <= Fighter.LANE_REACH + LANE_MARGIN
+		# 對手正在近身出招、而且打得到自己:往裡或往外側移閃開,或是退後
+		if foe.state == S.ATTACK and threatened and not foe.ai_open() and roll < lerpf(0.25, 0.72, sharp):
+			if roll < lerpf(0.25, 0.72, sharp) * 0.65:
+				_sidestep(SIDESTEP)
+			else:
+				_move(away, 0.3)
+			_beat = 0.0  # 閃完就可以抓他收招
+			return
+		# 對手出招揮空了(打不到自己):趁他收招踏進去打
+		if foe.state == S.ATTACK and not threatened and distance < 300.0 and not foe.ai_open() and roll < lerpf(0.2, 0.8, sharp):
+			if distance <= close and lined:
+				_strike(roll * 0.55, saving, gap, distance)
+			else:
+				_move(toward, 0.2)
+				_align(0.2)
+			return
+		# 對手跳過來:不站在他落下來的地方,退一步或錯開,等他落地
+		if foe.state == S.JUMP and foe.height() > 40.0 and distance < 260.0 \
+				and roll < lerpf(0.15, 0.6, sharp) * (0.7 + 0.5 * (CpuBrain.jump_rate() if learn else 0.0)):
+			if roll < 0.2:
+				_sidestep(SIDESTEP)
+			else:
+				_move(away, 0.25)
+			_beat = 0.0
+			return
+
+	# 對手被打飛在半空(還打得到)、被定身、或吃了招式還在硬直:不管原本想怎麼打,追上去打
+	var helpless := (foe.state == S.LAUNCHED and not foe.is_invulnerable() and distance < 280.0) or foe.state == S.STUNNED \
+			or (foe.state == S.HITSTUN and distance < 240.0)
+	if helpless and me.on_ground() and roll < lerpf(0.55, 0.95, sharp):
+		if distance > close:
+			_move(toward, 0.2)
+		if not lined:
+			_align(0.2)
+		elif distance <= close + 12.0 and foe.height() < 140.0:
+			_strike(roll * 0.8, saving, gap, distance)
 		return
 
-	# 招式在縱深上打不打得到對手
+	# ---- 沒有東西要反應:照現在的打法行動 ----
+	var ctx := -1
+	if down:
+		ctx = CpuBrain.CTX_OKI
+	if (down and _intent_ctx != CpuBrain.CTX_OKI) or _intent < 0 or _intent_left <= 0.0:
+		_choose(ctx, distance)
+	_run_intent(roll, saving, distance, gap, lined, close, toward, away, down)
+
+
+## 選下一段要用的打法。ctx 給 -1 就照現在的局面算。
+func _choose(ctx: int, distance: float) -> void:
+	var me := fighter
+	var foe := fighter.opponent
+	var valid: Array[bool] = [true, true, true, true, true, true, true]
+	var ranged := me.ai_skill_range() > 300.0 or me.ai_skill2_range() > 300.0
+	if ctx == CpuBrain.CTX_OKI:
+		valid = CpuBrain.OKI_VALID.duplicate()
+	else:
+		ctx = CpuBrain.CTX_OPENING if _round_fresh else CpuBrain.context(distance, float(me.health) / me.max_health,
+				float(foe.health) / foe.max_health, me.global_position.x, foe.global_position.x, me.arena_min_x, me.arena_max_x)
+		valid[CpuBrain.Intent.FLANK] = distance > 150.0
+		valid[CpuBrain.Intent.BAIT] = distance < 430.0
+		valid[CpuBrain.Intent.JUMP_IN] = me.on_ground() and distance > 130.0 and distance < 420.0 and not _pressed()
+	valid[CpuBrain.Intent.ZONE] = valid[CpuBrain.Intent.ZONE] and ranged
+	_round_fresh = false
+	var previous := _intent
+	_intent = brain().pick(ctx, valid, me.health, foe.health)
+	_intent_ctx = ctx
+	var span := INTENT_TIME[_intent]
+	_intent_left = OKI_TIME if ctx == CpuBrain.CTX_OKI else randf_range(span.x, span.y)
+	_beat = randf_range(0.35, 0.95)
+	_jumped = false
+	# 站哪一邊:已經錯開了就留在那一邊;記得玩家常往哪邊閃的話,偏向站在那一邊等他
+	var difference := me.ground_y - foe.ground_y
+	if absf(difference) > 8.0:
+		_side = 1 if difference > 0.0 else -1
+	else:
+		var lean := CpuBrain.side_bias() if learn else 0.0
+		_side = 1 if randf() < 0.5 + 0.4 * lean else -1
+	# 換打法的時候偶爾頓一下,像人在想下一步(越強頓得越少)
+	if previous >= 0 and previous != _intent and randf() < lerpf(0.3, 0.06, clampf(skill, 0.0, 1.0)):
+		_think += randf_range(0.12, 0.35)
+
+
+## 照目前的打法行動一次。down 是對手倒地或起身中(碰不到)。
+func _run_intent(roll: float, saving: bool, distance: float, gap: float, lined: bool, close: float,
+		toward: String, away: String, down: bool) -> void:
+	var me := fighter
+	var foe := fighter.opponent
+	var skill_ok := not down and gap <= me.ai_skill_lane() and distance <= me.ai_skill_range()
+	var skill2_ok := not down and gap <= me.ai_skill2_lane() and distance <= me.ai_skill2_range() and me.ai_skill2_ready()
+	# 對手快起身了:貼著壓的打法在這時候出手,剛好打在他起身的那一刻
+	var waking := foe.state == S.GETUP
+	var plan := _intent
+	if _pressed() and not down and (plan in [I.FOOTSIE, I.ZONE, I.BAIT, I.RETREAT] or (plan == I.JUMP_IN and not _jumped)):
+		plan = I.RUSH
+	match plan:
+		I.RUSH:
+			if distance > close:
+				if distance > FAR and roll < 0.2 and not saving and skill2_ok:
+					_press("skill2", maxf(TAP, me.ai_skill2_hold()))
+				elif distance > FAR and roll < 0.45 and skill_ok:
+					_press("skill", maxf(TAP, me.ai_skill_hold()))
+				else:
+					_move(toward, 0.25)
+					_align(0.25)
+			elif not lined:
+				_align(0.25)
+			elif not down or waking:
+				_strike(roll, saving, gap, distance)
+			else:
+				_stop()
+		I.FLANK:
+			if distance > close + 25.0:
+				_move(toward, 0.25)
+				_lane_to(_offset_lane(FLANK_OFFSET), 0.25)
+			elif not lined:
+				# 到身邊了:切進他那條線
+				_stop()
+				_align(0.25)
+			elif not down or waking:
+				_strike(roll, saving, gap, distance)
+		I.BAIT:
+			var trigger := (foe.state == S.ATTACK or foe.ai_open() or _beat <= 0.0) and not down
+			if trigger:
+				# 對手出手了、或等夠了:切進去打
+				if distance > close:
+					_move(toward, 0.2)
+				if lined:
+					if distance <= close:
+						_strike(roll * 0.7, saving, gap, distance)
+				else:
+					_align(0.25)
+			elif distance > close + 30.0:
+				_move(toward, 0.2)
+				_lane_to(_offset_lane(BAIT_OFFSET), 0.2)
+			else:
+				_stop()
+				_lane_to(_offset_lane(BAIT_OFFSET), 0.2)
+		I.FOOTSIE:
+			# 站在對手剛好打不到的距離,等他揮空;等夠了就自己踏進去戳一下
+			var edge := foe.ai_attack_reach() + 55.0
+			_align(0.2)
+			if _beat <= 0.0 and not down:
+				if distance > close:
+					_move(toward, 0.2)
+				elif lined:
+					_strike(roll * 0.7, saving, gap, distance)
+					_beat = randf_range(0.5, 1.1)
+			elif distance < edge:
+				_move(away, 0.15)
+			elif distance > edge + 70.0:
+				_move(toward, 0.15)
+			else:
+				_stop()
+				if roll < 0.12 and skill_ok and me.ai_skill_range() > 300.0:
+					_press("skill", maxf(TAP, me.ai_skill_hold()))
+		I.ZONE:
+			if distance < ZONE_RANGE:
+				if _room_behind(away) < DODGE_ROOM * 0.6:
+					# 背後沒路了:換一條線,下次重新選
+					_sidestep(SIDESTEP)
+					_intent_left = 0.0
+				else:
+					_move(away, 0.3)
+			else:
+				_stop()
+				if gap > minf(me.ai_skill_lane(), me.ai_skill2_lane()) - 8.0:
+					_align(0.25)
+				if roll < 0.5 and skill_ok:
+					_press("skill", maxf(TAP, me.ai_skill_hold()))
+				elif roll < 0.72 and not saving and skill2_ok:
+					_press("skill2", maxf(TAP, me.ai_skill2_hold()))
+		I.RETREAT:
+			if distance < RETREAT_RANGE and _room_behind(away) > 40.0:
+				_move(away, 0.3)
+				if gap < BAIT_OFFSET:
+					_lane_to(_offset_lane(FLANK_OFFSET), 0.2)
+			elif distance < 200.0:
+				# 退到底了還被貼著:換線脫身
+				_sidestep(SIDESTEP)
+				_intent_left = 0.0
+			else:
+				_stop()
+				if me.ai_wants_gather():
+					_hold_super()
+		I.JUMP_IN:
+			if me.state == S.JUMP:
+				_move(toward, 0.2)
+				_align(0.2)
+				if distance < 135.0 and lined and not down:
+					_press("attack", TAP)
+			elif not _jumped:
+				if distance > 330.0:
+					_move(toward, 0.25)
+					_align(0.25)
+				else:
+					_jumped = true
+					_press("jump", TAP)
+					_move(toward, 0.4)
+			elif distance > close or not lined:
+				# 落地了:接著貼上去
+				_move(toward, 0.2)
+				_align(0.2)
+			elif not down or waking:
+				_strike(roll, saving, gap, distance)
+
+
+## 站著等只會一直挨打的時候(對手開著領域、或剛被遠處的東西打到):不等、不退、不跳,壓上去。
+func _pressed() -> bool:
+	return _chip_left > 0.0 or fighter.opponent.ai_field_active()
+
+
+## 自己還在硬直或起身中:對手就在打得到的地方的話,先按普攻(按鍵會被記住,能動的那一刻就出手)。
+func _mash_back(roll: float, sharp: float) -> void:
+	var me := fighter
+	var foe := fighter.opponent
+	if me.state == S.LAUNCHED or foe.is_invulnerable():
+		return
+	var distance := absf(foe.global_position.x - me.global_position.x)
+	if distance <= me.ai_attack_reach() and me.lane_gap(foe) <= LANE_ALIGNED and roll < lerpf(0.35, 0.85, sharp):
+		_press("attack", TAP)
+
+
+## 貼身、縱深也對上了:出手。普攻為主,穿插招式、重擊與超必殺。
+func _strike(roll: float, saving: bool, gap: float, distance: float) -> void:
+	var me := fighter
 	var skill_ok := gap <= me.ai_skill_lane() and distance <= me.ai_skill_range()
 	var skill2_ok := gap <= me.ai_skill2_lane() and distance <= me.ai_skill2_range() and me.ai_skill2_ready()
-	if distance > FAR:
-		if roll < 0.2 and not saving and skill2_ok:
-			_press("skill2", maxf(TAP, me.ai_skill2_hold()))
-		elif roll < 0.5 and skill_ok:
-			_press("skill", maxf(TAP, me.ai_skill_hold()))
-		else:
-			_move(toward, 0.3)
-			_align(0.3)
-	elif distance > CLOSE:
-		if roll < 0.12 and lined:
-			_press("jump", TAP)
-			_move(toward, 0.3)
-		elif roll < 0.22 and skill_ok:
-			_press("skill", maxf(TAP, me.ai_skill_hold()))
-		else:
-			_move(toward, 0.2)
-			_align(0.2)
-	elif not lined:
-		# 左右已經夠近,但縱深沒對上:先對齊(有時候順便退一步,免得被對手先打到)
-		_align(0.25)
-		if roll < 0.2:
-			_move(away, 0.2)
+	if fighter.opponent.state == Fighter.State.GETUP:
+		_press("attack", TAP)  # 壓起身只用普攻:招式放早了會被無敵時間吃掉
+	elif roll < 0.58:
+		_press("attack", TAP)
+	elif roll < 0.68 and skill_ok:
+		_press("skill", maxf(TAP, me.ai_skill_hold()))
+	elif roll < 0.8 and not saving and skill2_ok:
+		# 近身型的招式二(例如捌)在這個距離才放得出來
+		_press("skill2", maxf(TAP, me.ai_skill2_hold()))
+	elif roll < 0.89 and not saving and me.energy >= Fighter.SPECIAL_COST + me.ai_energy_reserve():
+		_press("special", TAP)
+	elif roll < 0.95 and me.energy >= me.super_cost() and me.ai_super_is_safe():
+		_press("super", TAP)
 	else:
-		if roll < 0.48:
+		_press("attack", TAP)
+
+
+## 普通攻擊打到一半:打中了就把連段打完,偶爾取消接重擊或招式;揮空了就不一定整套打完。
+func _combo(roll: float, saving: bool, away: String) -> void:
+	var me := fighter
+	var sharp := clampf(skill, 0.0, 1.0)
+	if me.ai_hold_back():
+		# 連段中要按住後退才會變化的角色(例如把苦無留在地上)
+		_move(away, 0.25)
+	if not me.ai_hit_confirmed():
+		if roll < lerpf(0.75, 0.6, sharp):
 			_press("attack", TAP)
-		elif roll < 0.55 and skill_ok:
-			_press("skill", maxf(TAP, me.ai_skill_hold()))
-		elif roll < 0.65 and not saving and skill2_ok:
-			# 近身型的招式二(例如捌)在這個距離才放得出來
-			_press("skill2", maxf(TAP, me.ai_skill2_hold()))
-		elif roll < 0.73 and not saving and me.energy >= Fighter.SPECIAL_COST + me.ai_energy_reserve():
-			_press("special", TAP)
-		elif roll < 0.8 and me.energy >= me.super_cost() and me.ai_super_is_safe():
-			_press("super", TAP)
-		elif roll < 0.9:
-			_sidestep(SIDESTEP)
-		else:
-			_move(away, 0.25)
+		return
+	var finisher := lerpf(0.08, 0.24, sharp)
+	if roll < finisher and not saving and me.energy >= Fighter.SPECIAL_COST + me.ai_energy_reserve():
+		_press("special", TAP)
+	elif roll < finisher + 0.08 and not saving and me.ai_combo_skill():
+		# 連段中招式一會變化的角色(例如千鳥雷槍)
+		_press("skill", TAP)
+	elif roll < finisher + 0.08 + lerpf(0.62, 0.76, sharp):
+		_press("attack", TAP)
 
 
 ## 飛行中:和對手保持一段距離、對齊縱深,瞄準著打;該降落的時候再按一次跳解除。(飛行的高度是自動的。)
@@ -253,9 +584,7 @@ func _fly(distance: float, toward: String, away: String, roll: float) -> void:
 	_align(0.25)
 	if distance < 200.0:
 		# 背後就是場邊的話,從對手頭上飛過去
-		var x := me.global_position.x
-		var cornered := (away == "left" and x < me.arena_min_x + DODGE_ROOM) or (away == "right" and x > me.arena_max_x - DODGE_ROOM)
-		_move(toward if cornered else away, 0.25)
+		_move(toward if _room_behind(away) < DODGE_ROOM else away, 0.25)
 	elif distance > 420.0:
 		_move(toward, 0.25)
 	if me.state != Fighter.State.JUMP:
@@ -322,6 +651,18 @@ func _move(direction: String, duration: float) -> void:
 	_press(direction, duration)
 
 
+## 左右不動。
+func _stop() -> void:
+	_release("left")
+	_release("right")
+
+
+## 往某個方向("left" / "right")退的話,背後還有多少空間。
+func _room_behind(direction: String) -> float:
+	var x := fighter.global_position.x
+	return x - fighter.arena_min_x if direction == "left" else fighter.arena_max_x - x
+
+
 ## 往裡("up")或往外("down")走一段時間。
 func _lane(direction: String, duration: float) -> void:
 	_release("down" if direction == "up" else "up")
@@ -337,6 +678,26 @@ func _align(duration: float) -> void:
 	_lane("down" if difference > 0.0 else "up", minf(duration, absf(difference) / fighter.lane_speed()))
 
 
+## 走到某一條縱深上,最多走 duration 秒;差不多到了就不動。
+func _lane_to(target: float, duration: float) -> void:
+	var difference := target - fighter.ground_y
+	if absf(difference) <= 6.0:
+		_release("up")
+		_release("down")
+		return
+	_lane("down" if difference > 0.0 else "up", minf(duration, absf(difference) / fighter.lane_speed()))
+
+
+## 和對手錯開 offset 的那條線(站在 _side 那一邊;那一邊場地不夠寬就換邊)。
+func _offset_lane(offset: float) -> float:
+	var foe_ground := fighter.opponent.ground_y
+	var target := foe_ground + _side * offset
+	if target > Fighter.LANE_BOTTOM or target < Fighter.LANE_TOP:
+		_side = -_side
+		target = foe_ground + _side * offset
+	return clampf(target, Fighter.LANE_TOP, Fighter.LANE_BOTTOM)
+
+
 ## 側移:離開對手的縱深。已經錯開一點就繼續往同一邊,否則往比較寬的那一邊。
 func _sidestep(duration: float) -> void:
 	var foe := fighter.opponent
@@ -349,8 +710,7 @@ func _sidestep(duration: float) -> void:
 		direction = "up"
 	elif direction == "up" and fighter.ground_y < Fighter.LANE_TOP + 20.0:
 		direction = "down"
-	_release("left")
-	_release("right")
+	_stop()
 	_lane(direction, duration)
 
 

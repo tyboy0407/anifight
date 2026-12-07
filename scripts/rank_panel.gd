@@ -27,7 +27,8 @@ func _ready() -> void:
 
 
 ## summary 是 Ranked.apply_result 回傳的結算;note 是額外的一行說明(例如「中途認輸」),沒有就給空字串。
-func show_result(summary: Dictionary, note: String = "") -> void:
+## lessons 是電腦這一場學到的東西(CpuBrain.end_match 回傳的幾句話),列在最下面。
+func show_result(summary: Dictionary, note: String = "", lessons: Array[String] = []) -> void:
 	for child in _root.get_children():
 		child.queue_free()
 	var shade := ColorRect.new()
@@ -100,6 +101,10 @@ func show_result(summary: Dictionary, note: String = "") -> void:
 		event.add_theme_color_override("font_color", Color(1.0, 0.86, 0.5))
 		box.add_child(event)
 	box.add_child(_label("戰績 %d 勝 %d 敗      最高 %s" % [int(summary.wins), int(summary.losses), Ranked.rank_name(int(summary.best))], 16, 0.65))
+	if not lessons.is_empty():
+		var learned := _label("對手從這一場學到:\n" + "\n".join(lessons), 15, 0.8)
+		learned.add_theme_color_override("font_color", Color(0.62, 0.86, 1.0))
+		box.add_child(learned)
 
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER

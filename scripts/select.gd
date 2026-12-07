@@ -414,7 +414,8 @@ func _start_fight() -> void:
 	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
 
 
-## 牌位模式:自己的角色選好了,隨機配一位電腦對手(強度看現在的牌位),停一下讓人看清楚對手是誰再開打。
+## 牌位模式:自己的角色選好了,隨機配一位電腦對手(強度看現在的牌位),
+## 接著到配對畫面(matchmaking.gd)演一段「尋找對手」,對手是誰在那裡才揭曉。
 func _start_ranked() -> void:
 	_starting = true
 	var state := Ranked.load_state()
@@ -422,10 +423,7 @@ func _start_ranked() -> void:
 	GameState.selection = [_cursor[0], int(foe[0])]
 	GameState.forms = [_form[0], int(foe[1])]
 	GameState.ranked_fight = Ranked.fight_setup(int(state.rating))
-	_status_label.text = "配對完成!  %s  VS  %s" % [_picked_name(0), GameState.form_info(int(foe[0]), int(foe[1])).name]
-	Sfx.play("ui_start")
-	await get_tree().create_timer(CONFIRM_DELAY * 2.0).timeout
-	get_tree().change_scene_to_file(GameState.FIGHT_SCENE)
+	get_tree().change_scene_to_file(GameState.MATCH_SCENE)
 
 
 func _picked_name(player_index: int) -> String:
