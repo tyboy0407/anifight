@@ -3,7 +3,7 @@ extends Control
 ## 對手在進來之前就決定好了(GameState.selection / forms / ranked_fight,見 select.gd 的 _start_ranked
 ## 與 main.gd 的 _ranked_next),這裡只負責演出,分三段:
 ##   尋找對手(SEARCH):雷達轉、對手那一格快速輪播角色頭像,越轉越慢。可以按「取消」(或 Esc)回選角。
-##   配對成功(FOUND):頭像停在真正的對手上,亮出他的暱稱、牌位與打法。從這裡起不能取消。
+##   配對成功(FOUND):頭像停在真正的對手上,亮出他的暱稱與牌位。從這裡起不能取消。
 ##   VS:雙方從兩側滑進來,中間砸下「VS」,接著進對戰。點一下畫面或按確認鍵可以直接開打。
 ## 「這一場進行中」是對戰場景開始時才記的(Ranked.begin_match),所以在這裡取消不算輸。
 
@@ -37,7 +37,7 @@ var _clock := 0.0            # 目前這一段演了多久
 var _time := 0.0             # 進畫面到現在(背景與雷達的動畫用)
 var _search_time := 2.0      # 這一次要找多久
 var _rating := 0             # 自己的積分
-var _foe: Dictionary = {}    # 對手的暱稱、積分、打法(Ranked.foe_profile)
+var _foe: Dictionary = {}    # 對手的暱稱、積分(Ranked.foe_profile)
 var _accent := Color.WHITE   # 自己牌位的顏色
 var _faces: Array[Dictionary] = []   # 輪播用的頭像:{texture, color};不含真正的對手
 var _face_at := -1
@@ -512,7 +512,7 @@ func _fill_player_card() -> void:
 	extra.add_theme_color_override("font_color", GOLD)
 
 
-## 右邊:對手。牌位與打法先填好但藏著,配對成功才亮出來;在那之前名字是問號,頭像輪播。
+## 右邊:對手。牌位先填好但藏著,打法類型不顯示;配對成功才亮出來;在那之前名字是問號,頭像輪播。
 func _fill_foe_card() -> void:
 	var parts: Dictionary = _cards[1]
 	_fit_text(parts.tag, "???", 22)
@@ -520,8 +520,7 @@ func _fill_foe_card() -> void:
 	(parts.mystery as Label).visible = true
 	_fill_rank(parts.rank, int(_foe.get("rating", _rating)))
 	var extra: Label = parts.extra
-	var style_name := str(_foe.get("style_name", ""))
-	extra.text = "打法:%s" % style_name if not style_name.is_empty() else ""
+	extra.text = ""  # 對手是哪一種打法不顯示,打了才知道
 	extra.modulate = Color(1, 1, 1, 0.85)
 	for key: String in ["rank", "extra"]:
 		(parts[key] as Control).modulate.a = 0.0
