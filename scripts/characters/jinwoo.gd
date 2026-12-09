@@ -27,6 +27,9 @@ extends Fighter
 ##   全場暫停,從還沒拿過的卡牌裡隨機出兩張選一張(10 秒內,時間到就拿游標停著的那張)。
 ##   一共 12 張,效果維持到整場比賽結束(換回合不會消失),拿過的不會再出現;12 張都拿完就放不出來了。
 ##
+## 故事模式:一開始只有雙匕首的普通攻擊,長槍、雙槍、招式二、隱身、武器連擊、升級系統隨劇情一項一項拿到
+## (STORY_ABILITIES;一般對戰全部都有)。
+##
 ## 隱身「看不看得到」只影響畫面:連線對戰時自己這邊看到半透明的他,對手那邊完全看不到;
 ## 單機時電腦操作的成振宇對玩家是看不到的,玩家自己操作的是半透明。判定、位置兩邊完全一樣。
 
@@ -146,11 +149,14 @@ const CARDS: Array[Dictionary] = [
 	{"id": "gun", "name": "槍械精通", "text": "雙槍的攻擊傷害 +25%\n賦魔延長到 9 秒", "color": Color(1.0, 0.8, 0.45)},
 	{"id": "drain", "name": "吸血", "text": "造成傷害的 8%\n回復成自己的生命", "color": Color(0.95, 0.35, 0.5)},
 ]
+# 故事模式裡隨劇情拿到的東西(一般對戰全部都有):長槍、雙槍、招式二、隱身、武器連擊、升級系統
+const STORY_ABILITIES: Array[String] = ["spear", "gun", "skill2", "stealth", "link", "system"]
 # 電腦:每隔一段時間重新決定想拿哪把武器
 const AI_WEAPON_TIME_MIN := 7.0
 const AI_WEAPON_TIME_MAX := 12.0
 
 var weapon := Weapon.DAGGER
+var _abilities: Array[String] = STORY_ABILITIES.duplicate()
 
 var _chains: Array = [[], [], []]          # 各武器的地面連段
 var _air_moves: Array[AttackData] = []     # 各武器的空中攻擊
@@ -308,6 +314,38 @@ func apply_story(setup: Dictionary) -> void:
 	super(setup)
 	_story_damage = damage_scale
 	_story_energy = energy_gain_scale
+	if setup.has("abilities"):
+		_abilities.assign(setup.abilities)
+
+
+func _knows(ability: String) -> bool:
+	return _abilities.has(ability)
+
+
+## 這把武器拿到了沒有(雙匕首一開始就有)。
+func _has_weapon(which: Weapon) -> bool:
+	match which:
+		Weapon.SPEAR: return _knows("spear")
+		Weapon.GUN: return _knows("gun")
+	return true
+
+
+## 切換鍵會換成哪一把:照 雙匕首 → 長槍 → 雙槍 的順序找下一把已經拿到的;只有一把就是手上這把。
+func _next_weapon() -> Weapon:
+	for step in range(1, Weapon.size()):
+		var candidate: Weapon = ((int(weapon) + step) % Weapon.size()) as Weapon
+		if _has_weapon(candidate):
+			return candidate
+	return weapon
+
+
+func action_available(key: String) -> bool:
+	match key:
+		"skill": return _knows("stealth")
+		"skill2": return _knows("skill2")
+		"super": return _knows("system")
+		"swap": return _next_weapon() != weapon
+	return true
 
 
 ## 新的一場:卡牌全部還回去。
@@ -377,7 +415,7 @@ func _equip(new_weapon: Weapon) -> void:
 
 
 func _swap_weapon() -> void:
-	var next: Weapon = ((int(weapon) + 1) % Weapon.size()) as Weapon
+	var next := _next_weapon()
 	_equip(next)
 	_swap_cooldown = SWAP_COOLDOWN_MASTER if has_card("arsenal") else SWAP_COOLDOWN
 	_callout(WEAPON_NAMES[next], WEAPON_COLORS[next], "weapon_swap")
@@ -388,6 +426,8 @@ func _swap_weapon() -> void:
 
 
 func swap_info() -> Dictionary:
+	if not action_available("swap"):
+		return {}  # 故事模式:還只有一把武器,不顯示切換鍵
 	return {"text": "切換\n%s" % WEAPON_NAMES[weapon]}
 
 
@@ -402,12 +442,12 @@ func prepare_copy(_skill: int) -> void:
 
 func _try_character_actions() -> bool:
 	if _pressed("swap"):
-		if _swap_cooldown <= 0.0 and on_ground() and puppet_of == null:
+		if _swap_cooldown <= 0.0 and on_ground() and puppet_of == null and action_available("swap"):
 			_swap_weapon()
 			return true
 		return false
 	if _skill2_pressed():
-		if not on_ground() or energy < SKILL2_COST:
+		if not on_ground() or energy < SKILL2_COST or not _knows("skill2"):
 			return false
 		_spend_energy(SKILL2_COST)
 		_end_stealth()
@@ -420,7 +460,7 @@ func _try_character_actions() -> bool:
 				_start_cast(ENCHANT_CAST, ENCHANT_RELEASE, _enter_enchant)
 		return true
 	if _skill1_pressed():
-		if stealthed() or not _spend_energy(STEALTH_COST):
+		if stealthed() or not _knows("stealth") or not _spend_energy(STEALTH_COST):
 			return false
 		if puppet_of != null and opponent != null:
 			# 當替身:沒有時間慢慢隱身,直接瞬身到背後斬一刀
@@ -564,7 +604,8 @@ func _effective_move(move: AttackData) -> AttackData:
 ## 現在按切換鍵會不會變成武器連擊:地面的普通攻擊打到一半(雙槍跳起來的那一段也算),切換沒有在冷卻。
 func _can_link() -> bool:
 	return puppet_of == null and _link == Link.NONE and _swap_cooldown <= 0.0 and state == State.ATTACK \
-			and _combo_step >= 0 and _combo_step < _ground_moves.size()
+			and _combo_step >= 0 and _combo_step < _ground_moves.size() \
+			and _knows("link") and _has_weapon(((int(weapon) + 1) % Weapon.size()) as Weapon)
 
 
 func _start_link() -> void:
@@ -1081,7 +1122,7 @@ func has_card(id: String) -> bool:
 
 ## 3 格氣;12 張都拿完就放不出來。
 func super_cost() -> int:
-	return SUPER_COST if not _deck.is_empty() and puppet_of == null else max_energy + 1
+	return SUPER_COST if not _deck.is_empty() and puppet_of == null and _knows("system") else max_energy + 1
 
 
 func _start_super() -> void:
@@ -1316,6 +1357,8 @@ func _tick_ai_weapon(delta: float) -> void:
 	if _ai_weapon_time <= 0.0:
 		_ai_weapon_time = randf_range(AI_WEAPON_TIME_MIN, AI_WEAPON_TIME_MAX)
 		_ai_weapon = (randi() % Weapon.size()) as Weapon
+		if not _has_weapon(_ai_weapon):
+			_ai_weapon = weapon
 
 
 func ai_wants_swap() -> bool:
@@ -1348,12 +1391,12 @@ func ai_wants_attack() -> bool:
 
 
 func ai_saving_energy() -> bool:
-	return ai_saves_this_round and energy < SUPER_COST and not _deck.is_empty()
+	return ai_saves_this_round and energy < SUPER_COST and not _deck.is_empty() and _knows("system")
 
 
 ## 隱身:不在隱身中、不是在存氣才用;太遠也不用(白白浪費時間)。
 func ai_skill_range() -> float:
-	return 520.0 if not stealthed() and not ai_saving_energy() and energy >= STEALTH_COST else 0.0
+	return 520.0 if not stealthed() and not ai_saving_energy() and energy >= STEALTH_COST and _knows("stealth") else 0.0
 
 
 func ai_skill_lane() -> float:
@@ -1362,6 +1405,8 @@ func ai_skill_lane() -> float:
 
 ## 招式二:迴旋斬要夠近;架式是看對手正在近身出手才擺;賦魔是還沒賦魔就用。
 func ai_skill2_range() -> float:
+	if not _knows("skill2"):
+		return 0.0
 	match weapon:
 		Weapon.DAGGER:
 			return 230.0
@@ -1389,7 +1434,7 @@ func ai_super_lane() -> float:
 
 ## 氣夠、還有卡牌可以拿就升級(瞬間就開,不會被打斷)。
 func ai_wants_super() -> bool:
-	return energy >= SUPER_COST and not _deck.is_empty()
+	return energy >= SUPER_COST and not _deck.is_empty() and _knows("system")
 
 
 ## 拿著雙槍、站得遠的時候不放近身的通用重擊。

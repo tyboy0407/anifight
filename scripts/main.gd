@@ -336,6 +336,8 @@ func _story_skill_hint() -> String:
 		if _fighters[0].action_available(key):
 			parts.append("%s %s" % [keys[key], skills[index]])
 		index += 1
+	if info.has("swap") and _fighters[0].action_available("swap"):
+		parts.append("Y %s" % info.swap)
 	if parts.size() == 1:
 		parts.append("現在沒有招式可以用,先用普攻和重擊(L)戰鬥")
 	return "  ".join(parts)
@@ -389,7 +391,8 @@ func _start_round() -> void:
 	_break.cancel()
 	_round_number += 1
 	_place_fighters()
-	_time_left = ROUND_TIME
+	# 故事模式「撐過去」的關卡:計時器就是要撐的秒數
+	_time_left = _survive_time() if _survive_time() > 0.0 else ROUND_TIME
 	_hud.set_time(_time_left)
 	if _round_number == 1 and GameState.intros_enabled:
 		_begin_intros()  # 每場的第一回合:雙方先輪流演開場,演完才開打
@@ -742,7 +745,15 @@ func _on_time_up() -> void:
 	# 打倒對手的音效由角色自己播;時間到沒有人倒下,另外播提示音
 	if _round_active:
 		Sfx.play("time_up")
+	if _survive_time() > 0.0:
+		_end_round(0, "撐過去了!")  # 故事模式「撐過去」的關卡:時間到還站著就是贏,不比血量
+		return
 	_end_round(winner, "TIME UP")
+
+
+## 故事模式:這一關是「撐過幾秒就過關」的話回傳秒數(關卡的 survive),不是就回傳 0。
+func _survive_time() -> float:
+	return float(_story.get("survive", 0.0))
 
 
 ## winner 為 -1 代表平手,雙方都不計勝場。

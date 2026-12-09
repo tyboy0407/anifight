@@ -251,7 +251,15 @@ func _build_status_panel() -> Control:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 5)
-	scroll.add_child(box)
+	if (_story.get("abilities", []) as Array).size() > 4:
+		# 能力很多的故事(成振宇有六項)全部領悟之後會超出面板、出現捲軸:右邊留一點空間,字才不會被捲軸蓋住
+		var margin := MarginContainer.new()
+		margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		margin.add_theme_constant_override("margin_right", 14)
+		scroll.add_child(margin)
+		margin.add_child(box)
+	else:
+		scroll.add_child(box)
 
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
@@ -321,7 +329,7 @@ func _build_stat_row(index: int, free: int) -> Control:
 	var points := int(_progress.stats.get(stat.id, 0))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	var name_label := _label(str(stat.name), 22)
+	var name_label := _label(str((_story.get("stat_names", {}) as Dictionary).get(stat.id, stat.name)), 22)
 	name_label.custom_minimum_size.x = 56
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	row.add_child(name_label)
